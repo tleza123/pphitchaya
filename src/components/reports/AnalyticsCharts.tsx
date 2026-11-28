@@ -542,7 +542,7 @@ export function SmoothTrendChartCard({
   const width = 540;
   const height = 248;
   const padLeft = 58;
-  const padRight = 18;
+  const padRight = 24;
   const padTop = 20;
   const padBottom = 34;
   const plotW = width - padLeft - padRight;

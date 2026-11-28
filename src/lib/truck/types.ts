@@ -172,6 +172,13 @@ export interface TruckAnalyticsBucket {
   driverPaySatang: number;
   fuelCostSatang: number;
   totalCostSatang: number;
+  billingSatang?: number;
+  billableTripCount?: number;
+  emptyTripCount?: number;
+  unpricedDriverTripCount?: number;
+  unpricedBillingTripCount?: number;
+  weightKg?: number;
+  activeDays?: number;
 }
 
 export interface TruckAnalyticsTotals {
@@ -179,14 +186,43 @@ export interface TruckAnalyticsTotals {
   driverPaySatang: number;
   fuelCostSatang: number;
   totalCostSatang: number;
+  billingSatang?: number;
+  billableTripCount?: number;
+  emptyTripCount?: number;
+  unpricedDriverTripCount?: number;
+  unpricedBillingTripCount?: number;
+  weightKg?: number;
+  activeDays?: number;
+}
+
+export interface TruckRouteSummary {
+  routeKey: string;
+  origin: string;
+  destination: string;
+  tripCount: number;
+  driverPaySatang: number;
+  billingSatang: number;
+  weightKg: number;
+}
+
+export interface TruckCustomerSummary {
+  customerKey: string;
+  customerName: string;
+  tripCount: number;
+  driverPaySatang: number;
+  billingSatang: number;
+  weightKg: number;
 }
 
 export interface TruckAnalyticsTruck {
   truckId: string;
   plateNumber: string;
   driverName: string;
+  status?: 'ACTIVE' | 'SUSPENDED';
   totals: TruckAnalyticsTotals;
   buckets: TruckAnalyticsBucket[];
+  routes?: TruckRouteSummary[];
+  customers?: TruckCustomerSummary[];
 }
 
 export interface TruckAnalyticsResult {
@@ -196,4 +232,6 @@ export interface TruckAnalyticsResult {
   totals: TruckAnalyticsTotals;
   buckets: TruckAnalyticsBucket[];
   trucks: TruckAnalyticsTruck[];
+  routes?: TruckRouteSummary[];
+  customers?: TruckCustomerSummary[];
 }
