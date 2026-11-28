@@ -10,7 +10,8 @@ import {
   TruckAnalyticsTruck,
   TruckAnalyticsResult,
   TruckRouteSummary,
-  TruckCustomerSummary
+  TruckCustomerSummary,
+  TruckOriginSummary
 } from './types';
 
 function createEmptyBucket(key: string): TruckAnalyticsBucket {
@@ -25,6 +26,14 @@ function createEmptyBucket(key: string): TruckAnalyticsBucket {
     emptyTripCount: 0,
     unpricedDriverTripCount: 0,
     unpricedBillingTripCount: 0,
+    missingWeightTripCount: 0,
+    weightedTripCount: 0,
+    invoicedTripCount: 0,
+    invoicedSatang: 0,
+    unbilledReadyTripCount: 0,
+    unbilledReadySatang: 0,
+    completedTripCount: 0,
+    openTripCount: 0,
     weightKg: 0,
     activeDays: 0
   };
@@ -41,6 +50,14 @@ function createEmptyTotals(): TruckAnalyticsTotals {
     emptyTripCount: 0,
     unpricedDriverTripCount: 0,
     unpricedBillingTripCount: 0,
+    missingWeightTripCount: 0,
+    weightedTripCount: 0,
+    invoicedTripCount: 0,
+    invoicedSatang: 0,
+    unbilledReadyTripCount: 0,
+    unbilledReadySatang: 0,
+    completedTripCount: 0,
+    openTripCount: 0,
     weightKg: 0,
     activeDays: 0
   };
@@ -55,6 +72,14 @@ interface BucketMetricsInput {
   emptyTripCount: number;
   unpricedDriverTripCount: number;
   unpricedBillingTripCount: number;
+  missingWeightTripCount: number;
+  weightedTripCount: number;
+  invoicedTripCount: number;
+  invoicedSatang: number;
+  unbilledReadyTripCount: number;
+  unbilledReadySatang: number;
+  completedTripCount: number;
+  openTripCount: number;
   weightKg: number;
 }
 
@@ -68,6 +93,14 @@ function addBucketMetrics(target: TruckAnalyticsBucket | TruckAnalyticsTotals, s
   target.emptyTripCount = (target.emptyTripCount || 0) + source.emptyTripCount;
   target.unpricedDriverTripCount = (target.unpricedDriverTripCount || 0) + source.unpricedDriverTripCount;
   target.unpricedBillingTripCount = (target.unpricedBillingTripCount || 0) + source.unpricedBillingTripCount;
+  target.missingWeightTripCount = (target.missingWeightTripCount || 0) + source.missingWeightTripCount;
+  target.weightedTripCount = (target.weightedTripCount || 0) + source.weightedTripCount;
+  target.invoicedTripCount = (target.invoicedTripCount || 0) + source.invoicedTripCount;
+  target.invoicedSatang = (target.invoicedSatang || 0) + source.invoicedSatang;
+  target.unbilledReadyTripCount = (target.unbilledReadyTripCount || 0) + source.unbilledReadyTripCount;
+  target.unbilledReadySatang = (target.unbilledReadySatang || 0) + source.unbilledReadySatang;
+  target.completedTripCount = (target.completedTripCount || 0) + source.completedTripCount;
+  target.openTripCount = (target.openTripCount || 0) + source.openTripCount;
   target.weightKg = (target.weightKg || 0) + source.weightKg;
 
   requireCondition(Number.isSafeInteger(target.tripCount), 'TRIP_COUNT_OVERFLOW');
@@ -75,6 +108,8 @@ function addBucketMetrics(target: TruckAnalyticsBucket | TruckAnalyticsTotals, s
   requireCondition(Number.isSafeInteger(target.fuelCostSatang), 'MONEY_OVERFLOW');
   requireCondition(Number.isSafeInteger(target.totalCostSatang), 'MONEY_OVERFLOW');
   requireCondition(Number.isSafeInteger(target.billingSatang), 'MONEY_OVERFLOW');
+  requireCondition(Number.isSafeInteger(target.invoicedSatang), 'MONEY_OVERFLOW');
+  requireCondition(Number.isSafeInteger(target.unbilledReadySatang), 'MONEY_OVERFLOW');
 }
 
 function addRoute(
@@ -83,7 +118,8 @@ function addRoute(
   destination: string,
   driverPaySatang: number,
   billingSatang: number,
-  weightKg: number
+  weightKg: number,
+  hasWeight: boolean
 ) {
   const routeKey = `${origin} → ${destination}`;
   const entry = map.get(routeKey) || {
@@ -93,12 +129,14 @@ function addRoute(
     tripCount: 0,
     driverPaySatang: 0,
     billingSatang: 0,
-    weightKg: 0
+    weightKg: 0,
+    weightedTripCount: 0
   };
   entry.tripCount += 1;
   entry.driverPaySatang += driverPaySatang;
   entry.billingSatang += billingSatang;
   entry.weightKg += weightKg;
+  entry.weightedTripCount = (entry.weightedTripCount || 0) + (hasWeight ? 1 : 0);
   map.set(routeKey, entry);
 }
 
@@ -108,7 +146,10 @@ function addCustomer(
   customerName: string,
   driverPaySatang: number,
   billingSatang: number,
-  weightKg: number
+  weightKg: number,
+  hasWeight: boolean,
+  invoicedSatang: number,
+  unbilledReadySatang: number
 ) {
   const entry = map.get(customerKey) || {
     customerKey,
@@ -116,24 +157,72 @@ function addCustomer(
     tripCount: 0,
     driverPaySatang: 0,
     billingSatang: 0,
-    weightKg: 0
+    weightKg: 0,
+    weightedTripCount: 0,
+    invoicedSatang: 0,
+    unbilledReadySatang: 0
   };
   entry.tripCount += 1;
   entry.driverPaySatang += driverPaySatang;
   entry.billingSatang += billingSatang;
   entry.weightKg += weightKg;
+  entry.weightedTripCount = (entry.weightedTripCount || 0) + (hasWeight ? 1 : 0);
+  entry.invoicedSatang = (entry.invoicedSatang || 0) + invoicedSatang;
+  entry.unbilledReadySatang = (entry.unbilledReadySatang || 0) + unbilledReadySatang;
   map.set(customerKey, entry);
+}
+
+function addOrigin(
+  map: Map<string, TruckOriginSummary>,
+  originName: string,
+  driverPaySatang: number,
+  billingSatang: number,
+  weightKg: number,
+  hasWeight: boolean
+) {
+  const entry = map.get(originName) || {
+    originName,
+    tripCount: 0,
+    driverPaySatang: 0,
+    billingSatang: 0,
+    weightKg: 0,
+    weightedTripCount: 0
+  };
+  entry.tripCount += 1;
+  entry.driverPaySatang += driverPaySatang;
+  entry.billingSatang += billingSatang;
+  entry.weightKg += weightKg;
+  entry.weightedTripCount += hasWeight ? 1 : 0;
+  map.set(originName, entry);
 }
 
 function sortRoutes(map: Map<string, TruckRouteSummary>): TruckRouteSummary[] {
   return [...map.values()].sort(
-    (a, b) => b.tripCount - a.tripCount || b.billingSatang - a.billingSatang || a.routeKey.localeCompare(b.routeKey, 'th')
+    (a, b) =>
+      b.weightKg - a.weightKg ||
+      b.tripCount - a.tripCount ||
+      b.billingSatang - a.billingSatang ||
+      a.routeKey.localeCompare(b.routeKey, 'th')
   );
 }
 
 function sortCustomers(map: Map<string, TruckCustomerSummary>): TruckCustomerSummary[] {
   return [...map.values()].sort(
-    (a, b) => b.billingSatang - a.billingSatang || b.tripCount - a.tripCount || a.customerName.localeCompare(b.customerName, 'th')
+    (a, b) =>
+      b.billingSatang - a.billingSatang ||
+      b.weightKg - a.weightKg ||
+      b.tripCount - a.tripCount ||
+      a.customerName.localeCompare(b.customerName, 'th')
+  );
+}
+
+function sortOrigins(map: Map<string, TruckOriginSummary>): TruckOriginSummary[] {
+  return [...map.values()].sort(
+    (a, b) =>
+      b.weightKg - a.weightKg ||
+      b.tripCount - a.tripCount ||
+      b.billingSatang - a.billingSatang ||
+      a.originName.localeCompare(b.originName, 'th')
   );
 }
 
@@ -165,16 +254,16 @@ export function buildTruckAnalytics(
 
   const globalRoutes = new Map<string, TruckRouteSummary>();
   const globalCustomers = new Map<string, TruckCustomerSummary>();
+  const globalOrigins = new Map<string, TruckOriginSummary>();
   const truckRoutesMap = new Map<string, Map<string, TruckRouteSummary>>();
   const truckCustomersMap = new Map<string, Map<string, TruckCustomerSummary>>();
+  const truckOriginsMap = new Map<string, Map<string, TruckOriginSummary>>();
 
-  // Collect all trucks
   const allTrucksMap = new Map<string, TruckDoc>();
   for (const t of trucks) {
     allTrucksMap.set(t.truckId, t);
   }
 
-  // Pre-populate period keys for non-day views to prevent missing empty intervals
   if (period !== 'day') {
     for (const m of months) {
       const key = period === 'month' ? m : m.slice(0, 4);
@@ -184,14 +273,12 @@ export function buildTruckAnalytics(
     }
   }
 
-  // Iterate through records for requested months
   for (const monthKey of months) {
     const records = recordsByMonth.get(monthKey) || [];
     for (const record of records) {
       validateSatang(record.totalDriverPaySatang);
       validateSatang(record.fuelCostSatang);
 
-      // Register truck if not present
       if (!allTrucksMap.has(record.truckId)) {
         allTrucksMap.set(record.truckId, {
           truckId: record.truckId,
@@ -213,15 +300,24 @@ export function buildTruckAnalytics(
 
       if (!truckRoutesMap.has(record.truckId)) truckRoutesMap.set(record.truckId, new Map());
       if (!truckCustomersMap.has(record.truckId)) truckCustomersMap.set(record.truckId, new Map());
+      if (!truckOriginsMap.has(record.truckId)) truckOriginsMap.set(record.truckId, new Map());
       const tRoutes = truckRoutesMap.get(record.truckId)!;
       const tCustomers = truckCustomersMap.get(record.truckId)!;
+      const tOrigins = truckOriginsMap.get(record.truckId)!;
 
-      // Extract trip-level operational & financial insights cleanly
       let billingSatang = 0;
       let billableTripCount = 0;
       let emptyTripCount = 0;
       let unpricedDriverTripCount = 0;
       let unpricedBillingTripCount = 0;
+      let missingWeightTripCount = 0;
+      let weightedTripCount = 0;
+      let invoicedTripCount = 0;
+      let invoicedSatang = 0;
+      let unbilledReadyTripCount = 0;
+      let unbilledReadySatang = 0;
+      let completedTripCount = 0;
+      let openTripCount = 0;
       let weightKg = 0;
 
       const activeTrips = Array.isArray(record.trips)
@@ -234,14 +330,28 @@ export function buildTruckAnalytics(
         const tripBilling = customerCharge != null && Number.isSafeInteger(customerCharge) && customerCharge >= 0 ? customerCharge : 0;
         const tripDriver = getTripDriverChargeSatang(trip);
         const safeDriver = Number.isSafeInteger(tripDriver) && tripDriver >= 0 ? tripDriver : 0;
-        const tripWeight = typeof trip.weightKg === 'number' && Number.isFinite(trip.weightKg) && trip.weightKg > 0
-          ? Math.round(trip.weightKg)
-          : 0;
+        const hasValidWeightNumber = typeof trip.weightKg === 'number' && Number.isFinite(trip.weightKg) && trip.weightKg >= 0;
+        const hasPositiveWeight = hasValidWeightNumber && (trip.weightKg as number) > 0;
+        const tripWeight = hasPositiveWeight ? Math.round(trip.weightKg as number) : 0;
+
+        let tripInvoicedSatang = 0;
+        let tripUnbilledReadySatang = 0;
 
         if (isBillable) {
           billableTripCount += 1;
           billingSatang += tripBilling;
           if (trip.billingSatang == null) unpricedBillingTripCount += 1;
+          if (!hasValidWeightNumber) missingWeightTripCount += 1;
+
+          if (trip.invoiceId) {
+            invoicedTripCount += 1;
+            invoicedSatang += tripBilling;
+            tripInvoicedSatang = tripBilling;
+          } else if (trip.billingSatang != null && hasValidWeightNumber && Boolean(trip.customerId || trip.customerName)) {
+            unbilledReadyTripCount += 1;
+            unbilledReadySatang += tripBilling;
+            tripUnbilledReadySatang = tripBilling;
+          }
         } else {
           emptyTripCount += 1;
         }
@@ -249,17 +359,47 @@ export function buildTruckAnalytics(
         if (trip.driverPaySatang == null) {
           unpricedDriverTripCount += 1;
         }
-        weightKg += tripWeight;
+        if (hasPositiveWeight) {
+          weightedTripCount += 1;
+          weightKg += tripWeight;
+        }
+        if (trip.status === 'OPEN' || (!trip.arrivalDate && trip.status !== 'COMPLETED')) {
+          openTripCount += 1;
+        } else {
+          completedTripCount += 1;
+        }
 
         const names = tripLocationNames(trip);
-        addRoute(globalRoutes, names.origin, names.destination, safeDriver, tripBilling, tripWeight);
-        addRoute(tRoutes, names.origin, names.destination, safeDriver, tripBilling, tripWeight);
+        addRoute(globalRoutes, names.origin, names.destination, safeDriver, tripBilling, tripWeight, hasPositiveWeight);
+        addRoute(tRoutes, names.origin, names.destination, safeDriver, tripBilling, tripWeight, hasPositiveWeight);
+        addOrigin(globalOrigins, names.origin, safeDriver, tripBilling, tripWeight, hasPositiveWeight);
+        addOrigin(tOrigins, names.origin, safeDriver, tripBilling, tripWeight, hasPositiveWeight);
 
         if (isBillable) {
           const cName = (trip.customerName || '').trim() || 'ลูกค้าทั่วไป';
           const cKey = trip.customerId || cName;
-          addCustomer(globalCustomers, cKey, cName, safeDriver, tripBilling, tripWeight);
-          addCustomer(tCustomers, cKey, cName, safeDriver, tripBilling, tripWeight);
+          addCustomer(
+            globalCustomers,
+            cKey,
+            cName,
+            safeDriver,
+            tripBilling,
+            tripWeight,
+            hasPositiveWeight,
+            tripInvoicedSatang,
+            tripUnbilledReadySatang
+          );
+          addCustomer(
+            tCustomers,
+            cKey,
+            cName,
+            safeDriver,
+            tripBilling,
+            tripWeight,
+            hasPositiveWeight,
+            tripInvoicedSatang,
+            tripUnbilledReadySatang
+          );
         }
       }
 
@@ -272,6 +412,14 @@ export function buildTruckAnalytics(
         emptyTripCount,
         unpricedDriverTripCount,
         unpricedBillingTripCount,
+        missingWeightTripCount,
+        weightedTripCount,
+        invoicedTripCount,
+        invoicedSatang,
+        unbilledReadyTripCount,
+        unbilledReadySatang,
+        completedTripCount,
+        openTripCount,
         weightKg
       };
 
@@ -288,7 +436,6 @@ export function buildTruckAnalytics(
         tbMap.get(key)!.add(record.dateKey);
       }
 
-      // Update global bucket
       let gBucket = globalBucketMap.get(key);
       if (!gBucket) {
         gBucket = createEmptyBucket(key);
@@ -296,7 +443,6 @@ export function buildTruckAnalytics(
       }
       addBucketMetrics(gBucket, metrics);
 
-      // Update truck-specific bucket
       let tMap = truckBucketMap.get(record.truckId);
       if (!tMap) {
         tMap = new Map<string, TruckAnalyticsBucket>();
@@ -309,7 +455,6 @@ export function buildTruckAnalytics(
       }
       addBucketMetrics(tBucket, metrics);
 
-      // Update truck totals
       let tTotals = truckTotalsMap.get(record.truckId);
       if (!tTotals) {
         tTotals = createEmptyTotals();
@@ -319,7 +464,6 @@ export function buildTruckAnalytics(
     }
   }
 
-  // Pre-populate truck buckets for non-day views
   if (period !== 'day') {
     for (const truckId of allTrucksMap.keys()) {
       let tMap = truckBucketMap.get(truckId);
@@ -336,7 +480,6 @@ export function buildTruckAnalytics(
     }
   }
 
-  // Finalize global activeDays & totals
   const totals = createEmptyTotals();
   for (const bucket of globalBucketMap.values()) {
     bucket.activeDays = globalBucketDates.get(bucket.key)?.size || 0;
@@ -349,15 +492,21 @@ export function buildTruckAnalytics(
       emptyTripCount: bucket.emptyTripCount || 0,
       unpricedDriverTripCount: bucket.unpricedDriverTripCount || 0,
       unpricedBillingTripCount: bucket.unpricedBillingTripCount || 0,
+      missingWeightTripCount: bucket.missingWeightTripCount || 0,
+      weightedTripCount: bucket.weightedTripCount || 0,
+      invoicedTripCount: bucket.invoicedTripCount || 0,
+      invoicedSatang: bucket.invoicedSatang || 0,
+      unbilledReadyTripCount: bucket.unbilledReadyTripCount || 0,
+      unbilledReadySatang: bucket.unbilledReadySatang || 0,
+      completedTripCount: bucket.completedTripCount || 0,
+      openTripCount: bucket.openTripCount || 0,
       weightKg: bucket.weightKg || 0
     });
   }
   totals.activeDays = globalActiveDates.size;
 
-  // Sort global buckets by key ascending
   const buckets = [...globalBucketMap.values()].sort((a, b) => a.key.localeCompare(b.key));
 
-  // Build per-truck analytics
   const truckAnalyticsList: TruckAnalyticsTruck[] = [];
   for (const truck of allTrucksMap.values()) {
     const tTotals = truckTotalsMap.get(truck.truckId) || createEmptyTotals();
@@ -376,11 +525,11 @@ export function buildTruckAnalytics(
       totals: tTotals,
       buckets: tBuckets,
       routes: sortRoutes(truckRoutesMap.get(truck.truckId) || new Map()),
-      customers: sortCustomers(truckCustomersMap.get(truck.truckId) || new Map())
+      customers: sortCustomers(truckCustomersMap.get(truck.truckId) || new Map()),
+      origins: sortOrigins(truckOriginsMap.get(truck.truckId) || new Map())
     });
   }
 
-  // Sort trucks by plateNumber
   truckAnalyticsList.sort((a, b) => a.plateNumber.localeCompare(b.plateNumber, 'th'));
 
   return {
@@ -391,6 +540,7 @@ export function buildTruckAnalytics(
     buckets,
     trucks: truckAnalyticsList,
     routes: sortRoutes(globalRoutes),
-    customers: sortCustomers(globalCustomers)
+    customers: sortCustomers(globalCustomers),
+    origins: sortOrigins(globalOrigins)
   };
 }

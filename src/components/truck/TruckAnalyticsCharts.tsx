@@ -6,6 +6,7 @@ import {
   TruckAnalyticsBucket,
   TruckAnalyticsTruck,
   TruckCustomerSummary,
+  TruckOriginSummary,
   TruckReportPeriod,
   TruckRouteSummary
 } from '@/lib/truck/types';
@@ -14,6 +15,7 @@ import {
   FleetWeekdayPattern,
   formatTons,
   formatTruckBucketLabel,
+  satangPerTon,
   TruckInsight
 } from '@/lib/truck/fleet-insights';
 import { formatMoney } from '@/lib/payroll/money';
@@ -34,7 +36,7 @@ function shortTagOf(text: string, maxGraphemes = 7): string {
 function shortPlaceTag(place: string, maxGraphemes = 7): string {
   const stripped = place
     .trim()
-    .replace(/^(แพล้นปูน|ไซต์งาน|โกดัง|บ่อดิน|บ่อหิน|ท่าทราย|คลังสินค้า|คลัง|โรงงาน|ร้าน)\s*/u, '');
+    .replace(/^(แพล้นปูน|ไซต์งาน|โกดัง|บ่อดิน|บ่อหิน|ท่าทราย|คลังสินค้า|คลัง|โรงงาน|ร้าน|บจก\.|หจก\.)\s*/u, '');
   return shortTagOf(stripped || place, maxGraphemes);
 }
 
@@ -102,6 +104,7 @@ export function FleetActivityHeatmapCard({
   weekdays,
   trucks,
   selectedTruckId,
+  hasWeightData,
   peakLabel,
   lowestLabel,
   onSelectTruck
@@ -111,16 +114,19 @@ export function FleetActivityHeatmapCard({
   weekdays: FleetWeekdayPattern[];
   trucks: TruckAnalyticsTruck[];
   selectedTruckId: string;
+  hasWeightData: boolean;
   peakLabel: string | null;
   lowestLabel: string | null;
   onSelectTruck: (truckId: string) => void;
 }) {
   const [viewMode, setViewMode] = useState<'overview' | 'matrix'>('overview');
+  const [heatMetric, setHeatMetric] = useState<'trips' | 'weight'>('trips');
   const [showInfo, setShowInfo] = useState(false);
   const [activeKey, setActiveKey] = useState<string | null>(null);
 
   const canShowMatrix = !selectedTruckId && trucks.length > 0 && cells.length > 0;
   const effectiveView = canShowMatrix ? viewMode : 'overview';
+  const effectiveMetric = hasWeightData ? heatMetric : 'trips';
 
   const activeCell = useMemo(() => {
     if (!cells.length) return null;
@@ -133,7 +139,10 @@ export function FleetActivityHeatmapCard({
   }, [cells, activeKey]);
 
   const activeWeekdays = useMemo(() => weekdays.filter(w => w.tripCount > 0), [weekdays]);
-  const maxWeekdayTrips = Math.max(1, ...activeWeekdays.map(w => w.tripCount));
+  const maxWeekdayValue = Math.max(
+    1,
+    ...activeWeekdays.map(w => (effectiveMetric === 'weight' ? w.weightKg : w.tripCount))
+  );
 
   const calendarWeeks = useMemo(() => {
     if (period !== 'day' || !cells.length) return [];
@@ -150,15 +159,16 @@ export function FleetActivityHeatmapCard({
   }, [period, cells]);
 
   const matrixKeys = useMemo(() => cells.map(c => c.key), [cells]);
-  const maxTruckCellTrips = useMemo(() => {
+  const maxTruckCellVal = useMemo(() => {
     let max = 1;
     for (const t of trucks) {
       for (const b of t.buckets) {
-        if (b.tripCount > max) max = b.tripCount;
+        const val = effectiveMetric === 'weight' ? b.weightKg || 0 : b.tripCount;
+        if (val > max) max = val;
       }
     }
     return max;
-  }, [trucks]);
+  }, [trucks, effectiveMetric]);
 
   const levelClass = (level: 0 | 1 | 2 | 3 | 4) => {
     switch (level) {
@@ -176,15 +186,15 @@ export function FleetActivityHeatmapCard({
   };
 
   return (
-    <section className={styles.card} aria-label="ความถี่การวิ่งงานของกองรถ">
+    <section className={styles.card} aria-label="ความถี่การบรรทุกและเที่ยววิ่ง">
       <div className={styles.cardHead}>
         <div className={styles.cardHeadText}>
           <div className={styles.cardTitleRow}>
-            <h3>ความถี่การวิ่งงาน</h3>
+            <h3>ความถี่การบรรทุกและเที่ยววิ่ง</h3>
             <button
               type="button"
               className={styles.infoIconBtn}
-              aria-label="อธิบายแผนที่ความถี่การวิ่งงาน"
+              aria-label="อธิบายแผนที่ความถี่การบรรทุก"
               aria-expanded={showInfo}
               onClick={() => setShowInfo(v => !v)}
             >
@@ -199,43 +209,66 @@ export function FleetActivityHeatmapCard({
                 {lowestLabel && <span>น้อยสุดในวันวิ่ง: {lowestLabel}</span>}
               </>
             ) : (
-              'ยังไม่มีบันทึกเที่ยววิ่งในช่วงเวลาที่เลือก'
+              'ยังไม่มีบันทึกเที่ยวบรรทุกในช่วงเวลาที่เลือก'
             )}
           </p>
         </div>
 
-        {canShowMatrix && (
-          <div className={styles.pillSwitch} role="group" aria-label="มุมมองแผนที่การวิ่งงาน">
-            <button
-              type="button"
-              className={`${styles.pillSwitchBtn} ${effectiveView === 'overview' ? styles.pillSwitchBtnActive : ''}`}
-              aria-pressed={effectiveView === 'overview'}
-              onClick={() => setViewMode('overview')}
-            >
-              {period === 'day' ? 'ปฏิทินกองรถ' : 'ภาพรวมช่วงเวลา'}
-            </button>
-            <button
-              type="button"
-              className={`${styles.pillSwitchBtn} ${effectiveView === 'matrix' ? styles.pillSwitchBtnActive : ''}`}
-              aria-pressed={effectiveView === 'matrix'}
-              onClick={() => setViewMode('matrix')}
-            >
-              แยกรายคัน
-            </button>
-          </div>
-        )}
+        <div className={styles.actions}>
+          {hasWeightData && (
+            <div className={styles.pillSwitch} role="group" aria-label="หน่วยความหนาแน่น">
+              <button
+                type="button"
+                className={`${styles.pillSwitchBtn} ${effectiveMetric === 'trips' ? styles.pillSwitchBtnActive : ''}`}
+                aria-pressed={effectiveMetric === 'trips'}
+                onClick={() => setHeatMetric('trips')}
+              >
+                เที่ยววิ่ง
+              </button>
+              <button
+                type="button"
+                className={`${styles.pillSwitchBtn} ${effectiveMetric === 'weight' ? styles.pillSwitchBtnActive : ''}`}
+                aria-pressed={effectiveMetric === 'weight'}
+                onClick={() => setHeatMetric('weight')}
+              >
+                น้ำหนัก (ตัน)
+              </button>
+            </div>
+          )}
+
+          {canShowMatrix && (
+            <div className={styles.pillSwitch} role="group" aria-label="มุมมองแผนที่การบรรทุก">
+              <button
+                type="button"
+                className={`${styles.pillSwitchBtn} ${effectiveView === 'overview' ? styles.pillSwitchBtnActive : ''}`}
+                aria-pressed={effectiveView === 'overview'}
+                onClick={() => setViewMode('overview')}
+              >
+                {period === 'day' ? 'ปฏิทินกองรถ' : 'ภาพรวมช่วงเวลา'}
+              </button>
+              <button
+                type="button"
+                className={`${styles.pillSwitchBtn} ${effectiveView === 'matrix' ? styles.pillSwitchBtnActive : ''}`}
+                aria-pressed={effectiveView === 'matrix'}
+                onClick={() => setViewMode('matrix')}
+              >
+                แยกรายคัน
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {showInfo && (
         <p className={styles.inlineHint}>
-          ความเข้มของสีแทนจำนวนเที่ยววิ่งเทียบกับวันที่วิ่งหนาแน่นที่สุดในช่วงที่เลือก ช่องสีเทาอ่อนคือวันที่ไม่มีการบันทึกเที่ยววิ่ง แตะหรือเลื่อนเมาส์ที่ช่องเพื่อดูยอดเที่ยว ค่าเที่ยว และยอดเรียกเก็บของวันนั้น
+          ความเข้มของสีสะท้อนความหนาแน่นของ{effectiveMetric === 'weight' ? 'น้ำหนักสินค้าที่บรรทุก (ตัน)' : 'จำนวนเที่ยววิ่ง'}เทียบกับวันที่สูงสุดในช่วงที่เลือก แตะหรือเลื่อนเมาส์ที่แต่ละช่องเพื่อดูปริมาณตัน ค่าเที่ยว และยอดเรียกเก็บของช่วงนั้น
         </p>
       )}
 
       {cells.length === 0 ? (
-        <p className={styles.emptyCardNote}>ไม่มีข้อมูลการวิ่งงานในช่วงที่เลือก</p>
+        <p className={styles.emptyCardNote}>ไม่มีข้อมูลการบรรทุกในช่วงที่เลือก</p>
       ) : effectiveView === 'matrix' ? (
-        <div className={styles.matrixScroll} tabIndex={0} role="region" aria-label="ตารางความถี่การวิ่งงานรายคัน">
+        <div className={styles.matrixScroll} tabIndex={0} role="region" aria-label="ตารางความถี่การบรรทุกรายคัน">
           <table className={styles.matrixTable}>
             <thead>
               <tr>
@@ -264,10 +297,12 @@ export function FleetActivityHeatmapCard({
                     {matrixKeys.map(key => {
                       const b = byKey.get(key);
                       const trips = b?.tripCount || 0;
-                      const ratio = trips / maxTruckCellTrips;
+                      const weightKg = b?.weightKg || 0;
+                      const val = effectiveMetric === 'weight' ? weightKg : trips;
+                      const ratio = val / maxTruckCellVal;
                       const lvl: 0 | 1 | 2 | 3 | 4 =
-                        trips <= 0 ? 0 : ratio >= 0.8 ? 4 : ratio >= 0.55 ? 3 : ratio >= 0.3 ? 2 : 1;
-                      const tip = `${truck.plateNumber} · ${formatTruckBucketLabel(key, period)}: ${trips} เที่ยว${b?.driverPaySatang ? ` · ค่าเที่ยว ${formatMoney(b.driverPaySatang)} บาท` : ''}`;
+                        val <= 0 ? 0 : ratio >= 0.8 ? 4 : ratio >= 0.55 ? 3 : ratio >= 0.3 ? 2 : 1;
+                      const tip = `${truck.plateNumber} · ${formatTruckBucketLabel(key, period)}: ${trips} เที่ยว${weightKg > 0 ? ` · ${formatTons(weightKg)} ตัน` : ''}${b?.billingSatang ? ` · เรียกเก็บ ${formatMoney(b.billingSatang)} บาท` : ''}`;
                       return (
                         <td key={key} className={styles.matrixCellTd}>
                           <button
@@ -291,7 +326,7 @@ export function FleetActivityHeatmapCard({
       ) : period === 'day' ? (
         <div className={styles.dayHeatLayout}>
           <div className={styles.calendarWrap}>
-            <div className={styles.calendarGrid} role="grid" aria-label="ปฏิทินจำนวนเที่ยววิ่งรายวัน">
+            <div className={styles.calendarGrid} role="grid" aria-label="ปฏิทินการบรรทุกรายวัน">
               <div className={styles.calendarDayLabels} aria-hidden="true">
                 {['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.'].map(label => (
                   <span key={label}>{label}</span>
@@ -305,11 +340,11 @@ export function FleetActivityHeatmapCard({
                         <button
                           key={cell.key}
                           type="button"
-                          className={`${styles.heatSquare} ${levelClass(cell.level)} ${activeCell?.key === cell.key ? styles.heatSquareSelected : ''}`}
+                          className={`${styles.heatSquare} ${levelClass(effectiveMetric === 'weight' ? cell.weightLevel : cell.level)} ${activeCell?.key === cell.key ? styles.heatSquareSelected : ''}`}
                           onMouseEnter={() => setActiveKey(cell.key)}
                           onFocus={() => setActiveKey(cell.key)}
                           onClick={() => setActiveKey(cell.key)}
-                          aria-label={`${cell.label}: ${cell.tripCount} เที่ยว`}
+                          aria-label={`${cell.label}: ${cell.tripCount} เที่ยว ${cell.weightKg > 0 ? `${formatTons(cell.weightKg)} ตัน` : ''}`}
                         >
                           <span>{cell.shortLabel}</span>
                         </button>
@@ -324,40 +359,51 @@ export function FleetActivityHeatmapCard({
           </div>
 
           {activeWeekdays.length > 0 && (
-            <div className={styles.weekdayRail} aria-label="จำนวนเที่ยววิ่งตามวันในสัปดาห์">
-              <div className={styles.weekdayRailTitle}>ปริมาณเที่ยววิ่งตามวันในสัปดาห์</div>
+            <div className={styles.weekdayRail} aria-label="ปริมาณการบรรทุกตามวันในสัปดาห์">
+              <div className={styles.weekdayRailTitle}>
+                {effectiveMetric === 'weight' ? 'ปริมาณบรรทุก (ตัน) ตามวันในสัปดาห์' : 'จำนวนเที่ยววิ่งตามวันในสัปดาห์'}
+              </div>
               <div className={styles.weekdayBars}>
-                {activeWeekdays.map(wd => (
-                  <div key={wd.weekday} className={styles.weekdayRow}>
-                    <span className={styles.weekdayName}>{wd.shortLabel}</span>
-                    <div className={styles.weekdayTrack}>
-                      <div
-                        className={`${styles.weekdayFill} ${styles.weekdayFillGood}`}
-                        style={{ width: `${Math.max(8, (wd.tripCount / maxWeekdayTrips) * 100)}%` }}
-                      />
+                {activeWeekdays.map(wd => {
+                  const raw = effectiveMetric === 'weight' ? wd.weightKg : wd.tripCount;
+                  return (
+                    <div key={wd.weekday} className={styles.weekdayRow}>
+                      <span className={styles.weekdayName}>{wd.shortLabel}</span>
+                      <div className={styles.weekdayTrack}>
+                        <div
+                          className={`${styles.weekdayFill} ${styles.weekdayFillGood}`}
+                          style={{ width: `${Math.max(8, (raw / maxWeekdayValue) * 100)}%` }}
+                        />
+                      </div>
+                      <span className={styles.weekdayVal}>
+                        {effectiveMetric === 'weight' ? `${formatTons(wd.weightKg)} ต.` : `${wd.tripCount} เที่ยว`}
+                      </span>
                     </div>
-                    <span className={styles.weekdayVal}>{wd.tripCount} เที่ยว</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
         </div>
       ) : (
-        <div className={styles.periodStrip} role="list" aria-label="ความถี่การวิ่งงานตามช่วงเวลา">
+        <div className={styles.periodStrip} role="list" aria-label="ความถี่การบรรทุกตามช่วงเวลา">
           {cells.map(cell => (
             <button
               key={cell.key}
               type="button"
               role="listitem"
-              className={`${styles.periodTile} ${levelClass(cell.level)} ${activeCell?.key === cell.key ? styles.heatSquareSelected : ''}`}
+              className={`${styles.periodTile} ${levelClass(effectiveMetric === 'weight' ? cell.weightLevel : cell.level)} ${activeCell?.key === cell.key ? styles.heatSquareSelected : ''}`}
               onMouseEnter={() => setActiveKey(cell.key)}
               onFocus={() => setActiveKey(cell.key)}
               onClick={() => setActiveKey(cell.key)}
             >
               <span className={styles.periodTileLabel}>{cell.shortLabel}</span>
               <strong className={styles.periodTileRate}>
-                {cell.tripCount > 0 ? `${cell.tripCount} เที่ยว` : '—'}
+                {cell.tripCount > 0
+                  ? effectiveMetric === 'weight'
+                    ? `${formatTons(cell.weightKg)} ต.`
+                    : `${cell.tripCount} เที่ยว`
+                  : '—'}
               </strong>
             </button>
           ))}
@@ -365,14 +411,14 @@ export function FleetActivityHeatmapCard({
       )}
 
       <div className={styles.heatFooter}>
-        <div className={styles.heatLegend} aria-label="คำอธิบายระดับความถี่">
+        <div className={styles.heatLegend} aria-label="คำอธิบายระดับความหนาแน่น">
           <span>ว่าง</span>
           <span className={`${styles.legendDot} ${styles.heatCellL0}`} />
           <span className={`${styles.legendDot} ${styles.heatCellL1}`} />
           <span className={`${styles.legendDot} ${styles.heatCellL2}`} />
           <span className={`${styles.legendDot} ${styles.heatCellL3}`} />
           <span className={`${styles.legendDot} ${styles.heatCellL4}`} />
-          <span>วิ่งหนาแน่น</span>
+          <span>หนาแน่น</span>
         </div>
 
         {activeCell && (
@@ -380,13 +426,13 @@ export function FleetActivityHeatmapCard({
             <strong>{activeCell.label}</strong>
             {activeCell.tripCount > 0 ? (
               <span>
-                {activeCell.tripCount} เที่ยว · ค่าเที่ยว ฿{formatMoney(activeCell.driverPaySatang)}
-                {activeCell.billingSatang > 0 ? ` · เรียกเก็บ ฿${formatMoney(activeCell.billingSatang)}` : ''}
-                {activeCell.fuelCostSatang > 0 ? ` · น้ำมัน ฿${formatMoney(activeCell.fuelCostSatang)}` : ''}
+                {activeCell.tripCount} เที่ยว
                 {activeCell.weightKg > 0 ? ` · ${formatTons(activeCell.weightKg)} ตัน` : ''}
+                {` · ค่าเที่ยว ฿${formatMoney(activeCell.driverPaySatang)}`}
+                {activeCell.billingSatang > 0 ? ` · เรียกเก็บ ฿${formatMoney(activeCell.billingSatang)}` : ''}
               </span>
             ) : (
-              <span>ไม่มีรายการวิ่งงาน</span>
+              <span>ไม่มีรายการบรรทุก</span>
             )}
           </div>
         )}
@@ -396,41 +442,44 @@ export function FleetActivityHeatmapCard({
 }
 
 export type FleetTrendMetric =
-  | 'driverPaySatang'
-  | 'tripCount'
+  | 'weightKg'
   | 'billingSatang'
   | 'marginSatang'
-  | 'fuelCostSatang'
-  | 'totalCostSatang';
+  | 'driverPaySatang'
+  | 'tripCount'
+  | 'fuelCostSatang';
 
 export function FleetTrendChartCard({
   rows,
   period,
   hasBillingData,
-  hasFuelData
+  hasFuelData,
+  hasWeightData
 }: {
   rows: TruckAnalyticsBucket[];
   period: TruckReportPeriod;
   hasBillingData: boolean;
   hasFuelData: boolean;
+  hasWeightData: boolean;
 }) {
   const options = useMemo(() => {
-    const list: Array<{ key: FleetTrendMetric; label: string; isMoney: boolean }> = [
-      { key: 'driverPaySatang', label: 'ค่าเที่ยวคนขับ', isMoney: true },
-      { key: 'tripCount', label: 'จำนวนเที่ยววิ่ง', isMoney: false }
-    ];
-    if (hasBillingData) {
-      list.push({ key: 'billingSatang', label: 'ยอดเรียกเก็บลูกค้า', isMoney: true });
-      list.push({ key: 'marginSatang', label: 'กำไรขั้นต้น', isMoney: true });
+    const list: Array<{ key: FleetTrendMetric; label: string; kind: 'money' | 'tons' | 'trips' }> = [];
+    if (hasWeightData) {
+      list.push({ key: 'weightKg', label: 'น้ำหนักบรรทุก (ตัน)', kind: 'tons' });
     }
+    if (hasBillingData) {
+      list.push({ key: 'billingSatang', label: 'ยอดเรียกเก็บลูกค้า', kind: 'money' });
+      list.push({ key: 'marginSatang', label: 'ส่วนต่างหลังค่าเที่ยว', kind: 'money' });
+    }
+    list.push({ key: 'driverPaySatang', label: 'ค่าเที่ยวคนขับ', kind: 'money' });
+    list.push({ key: 'tripCount', label: 'จำนวนเที่ยววิ่ง', kind: 'trips' });
     if (hasFuelData) {
-      list.push({ key: 'fuelCostSatang', label: 'ค่าน้ำมัน', isMoney: true });
-      list.push({ key: 'totalCostSatang', label: 'ต้นทุนเดินรถรวม', isMoney: true });
+      list.push({ key: 'fuelCostSatang', label: 'ค่าน้ำมัน', kind: 'money' });
     }
     return list;
-  }, [hasBillingData, hasFuelData]);
+  }, [hasBillingData, hasFuelData, hasWeightData]);
 
-  const [metric, setMetric] = useState<FleetTrendMetric>('driverPaySatang');
+  const [metric, setMetric] = useState<FleetTrendMetric>(hasWeightData ? 'weightKg' : hasBillingData ? 'billingSatang' : 'driverPaySatang');
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   const effectiveMetric = options.some(o => o.key === metric) ? metric : options[0].key;
@@ -440,23 +489,23 @@ export function FleetTrendChartCard({
     return rows.map(row => {
       const billing = row.billingSatang || 0;
       const value =
-        effectiveMetric === 'tripCount'
-          ? row.tripCount
-          : effectiveMetric === 'billingSatang'
-            ? billing
-            : effectiveMetric === 'marginSatang'
-              ? billing - row.totalCostSatang
-              : effectiveMetric === 'fuelCostSatang'
-                ? row.fuelCostSatang
-                : effectiveMetric === 'totalCostSatang'
-                  ? row.totalCostSatang
+        effectiveMetric === 'weightKg'
+          ? row.weightKg || 0
+          : effectiveMetric === 'tripCount'
+            ? row.tripCount
+            : effectiveMetric === 'billingSatang'
+              ? billing
+              : effectiveMetric === 'marginSatang'
+                ? billing - row.totalCostSatang
+                : effectiveMetric === 'fuelCostSatang'
+                  ? row.fuelCostSatang
                   : row.driverPaySatang;
       return {
         key: row.key,
         label: formatTruckBucketLabel(row.key, period),
         shortLabel: formatTruckBucketLabel(row.key, period, true),
         value,
-        hasActivity: row.tripCount > 0 || row.totalCostSatang > 0 || billing > 0
+        hasActivity: row.tripCount > 0 || row.totalCostSatang > 0 || billing > 0 || (row.weightKg || 0) > 0
       };
     });
   }, [rows, period, effectiveMetric]);
@@ -506,16 +555,20 @@ export function FleetTrendChartCard({
         ? '#b45309'
         : '#0f2942';
 
-  const formatMetricVal = (v: number) =>
-    meta.isMoney
-      ? `${formatMoney(Math.round(v))} บาท`
-      : `${new Intl.NumberFormat('th-TH', { maximumFractionDigits: 1 }).format(v)} เที่ยว`;
+  const formatMetricVal = (v: number) => {
+    if (meta.kind === 'money') return `${formatMoney(Math.round(v))} บาท`;
+    if (meta.kind === 'tons') return `${formatTons(Math.round(v))} ตัน`;
+    return `${new Intl.NumberFormat('th-TH', { maximumFractionDigits: 1 }).format(v)} เที่ยว`;
+  };
 
-  const formatAxisVal = (v: number) =>
-    meta.isMoney ? formatCompactBaht(v) : new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 }).format(v);
+  const formatAxisVal = (v: number) => {
+    if (meta.kind === 'money') return formatCompactBaht(v);
+    if (meta.kind === 'tons') return `${new Intl.NumberFormat('th-TH', { maximumFractionDigits: 1 }).format(v / 1000)} ต.`;
+    return new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 }).format(v);
+  };
 
   return (
-    <section className={`${styles.card} ${styles.chartCard}`} aria-label="กราฟเส้นแนวโน้มรถสิบล้อ">
+    <section className={`${styles.card} ${styles.chartCard}`} aria-label="กราฟเส้นแนวโน้มการบรรทุก">
       <div className={styles.cardHead}>
         <div className={styles.cardHeadText}>
           <div className={styles.cardTitleRow}>
@@ -669,7 +722,7 @@ export function FleetTrendChartCard({
   );
 }
 
-type FleetBarMode = 'truck_trips' | 'truck_pay' | 'truck_billing' | 'routes' | 'customers';
+type FleetBarMode = 'truck_weight' | 'truck_trips' | 'truck_billing' | 'truck_pay' | 'routes' | 'customers' | 'origins';
 
 interface FleetBarItem {
   id: string;
@@ -686,41 +739,65 @@ export function FleetComparisonBarCard({
   trucks,
   routes,
   customers,
+  origins,
   singleTruck,
   hasBillingData,
+  hasWeightData,
   onSelectTruck
 }: {
   trucks: TruckInsight[];
   routes: TruckRouteSummary[];
   customers: TruckCustomerSummary[];
+  origins: TruckOriginSummary[];
   singleTruck: TruckInsight | null;
   hasBillingData: boolean;
+  hasWeightData: boolean;
   onSelectTruck: (truckId: string) => void;
 }) {
-  const [teamMode, setTeamMode] = useState<FleetBarMode>('truck_trips');
-  const [soloMode, setSoloMode] = useState<'finance' | 'routes'>('finance');
+  const [teamMode, setTeamMode] = useState<FleetBarMode>(hasWeightData ? 'truck_weight' : 'truck_trips');
+  const [soloMode, setSoloMode] = useState<'finance' | 'routes' | 'customers'>('finance');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  const effectiveTeamMode =
-    teamMode === 'truck_billing' && !hasBillingData
-      ? 'truck_pay'
-      : teamMode === 'customers' && customers.length === 0
-        ? 'routes'
-        : teamMode;
+  const effectiveTeamMode: FleetBarMode =
+    teamMode === 'truck_weight' && !hasWeightData
+      ? 'truck_trips'
+      : teamMode === 'truck_billing' && !hasBillingData
+        ? 'truck_pay'
+        : teamMode === 'customers' && customers.length === 0
+          ? 'routes'
+          : teamMode === 'origins' && origins.length === 0
+            ? 'routes'
+            : teamMode;
+
+  const effectiveSoloMode =
+    soloMode === 'customers' && customers.length === 0
+      ? 'routes'
+      : soloMode;
 
   const items: FleetBarItem[] = useMemo(() => {
     if (singleTruck) {
-      if (soloMode === 'routes' && routes.length > 0) {
+      if (effectiveSoloMode === 'routes' && routes.length > 0) {
         const totalTrips = Math.max(1, singleTruck.totals.tripCount);
         return routes.slice(0, 8).map(r => ({
           id: r.routeKey,
           label: r.routeKey,
           marker: shortPlaceTag(r.destination, 7),
-          value: r.tripCount,
-          displayValue: `${r.tripCount} เที่ยว`,
-          shareText: `${Math.round((r.tripCount / totalTrips) * 100)}% ของคันนี้ · ค่าเที่ยว ฿${formatMoney(r.driverPaySatang)}`
+          value: hasWeightData && r.weightKg > 0 ? r.weightKg : r.tripCount,
+          displayValue: hasWeightData && r.weightKg > 0 ? `${formatTons(r.weightKg)} ตัน` : `${r.tripCount} เที่ยว`,
+          shareText: `${r.tripCount} เที่ยว (${Math.round((r.tripCount / totalTrips) * 100)}%) · เรียกเก็บ ฿${formatMoney(r.billingSatang)}`
         }));
       }
+      if (effectiveSoloMode === 'customers' && customers.length > 0) {
+        return customers.slice(0, 8).map(c => ({
+          id: c.customerKey,
+          label: c.customerName,
+          marker: shortPlaceTag(c.customerName, 7),
+          value: c.billingSatang > 0 ? c.billingSatang : c.tripCount,
+          displayValue: c.billingSatang > 0 ? `${formatMoney(c.billingSatang)} บาท` : `${c.tripCount} เที่ยว`,
+          shareText: `${c.tripCount} เที่ยว${c.weightKg > 0 ? ` · ${formatTons(c.weightKg)} ตัน` : ''}`
+        }));
+      }
+
       const list: FleetBarItem[] = [];
       if (singleTruck.billingSatang > 0) {
         list.push({
@@ -729,7 +806,9 @@ export function FleetComparisonBarCard({
           marker: 'เรียกเก็บ',
           value: singleTruck.billingSatang,
           displayValue: `${formatMoney(singleTruck.billingSatang)} บาท`,
-          shareText: `เฉลี่ย ฿${formatMoney(singleTruck.avgBillingPerTripSatang)}/เที่ยว`,
+          shareText: singleTruck.revenuePerTonSatang > 0
+            ? `เฉลี่ย ฿${formatMoney(singleTruck.revenuePerTonSatang)}/ตัน`
+            : `เฉลี่ย ฿${formatMoney(singleTruck.avgBillingPerTripSatang)}/เที่ยว`,
           color: '#15803d'
         });
       }
@@ -756,8 +835,8 @@ export function FleetComparisonBarCard({
       if (singleTruck.billingSatang > 0) {
         list.push({
           id: 'margin',
-          label: 'กำไรขั้นต้น',
-          marker: 'กำไร',
+          label: 'ส่วนต่างหลังค่าเที่ยว',
+          marker: 'ส่วนต่าง',
           value: Math.max(0, singleTruck.marginSatang),
           displayValue: `${formatMoney(singleTruck.marginSatang)} บาท`,
           shareText: singleTruck.marginSatang < 0 ? 'ต้นทุนสูงกว่ายอดเรียกเก็บ' : `อัตรากำไร ${singleTruck.marginRate}%`,
@@ -768,15 +847,37 @@ export function FleetComparisonBarCard({
     }
 
     if (effectiveTeamMode === 'routes') {
-      const total = Math.max(1, routes.reduce((s, r) => s + r.tripCount, 0));
-      return routes.slice(0, 8).map(r => ({
-        id: r.routeKey,
-        label: r.routeKey,
-        marker: shortTagOf(r.destination, 5),
-        value: r.tripCount,
-        displayValue: `${r.tripCount} เที่ยว`,
-        shareText: `${Math.round((r.tripCount / total) * 100)}% ของเที่ยว · ค่าเที่ยว ฿${formatMoney(r.driverPaySatang)}`
-      }));
+      const totalTons = Math.max(1, routes.reduce((s, r) => s + r.weightKg, 0));
+      const totalTrips = Math.max(1, routes.reduce((s, r) => s + r.tripCount, 0));
+      return routes.slice(0, 8).map(r => {
+        const useTons = hasWeightData && r.weightKg > 0;
+        const perTon = satangPerTon(r.billingSatang, r.weightKg);
+        return {
+          id: r.routeKey,
+          label: r.routeKey,
+          marker: shortPlaceTag(r.destination, 7),
+          value: useTons ? r.weightKg : r.tripCount,
+          displayValue: useTons ? `${formatTons(r.weightKg)} ตัน` : `${r.tripCount} เที่ยว`,
+          shareText: useTons
+            ? `${Math.round((r.weightKg / totalTons) * 100)}% ของตันรวม · ${r.tripCount} เที่ยว${perTon > 0 ? ` · ฿${formatMoney(perTon)}/ตัน` : ''}`
+            : `${Math.round((r.tripCount / totalTrips) * 100)}% ของเที่ยว · ค่าเที่ยว ฿${formatMoney(r.driverPaySatang)}`
+        };
+      });
+    }
+
+    if (effectiveTeamMode === 'origins') {
+      const totalTons = Math.max(1, origins.reduce((s, o) => s + o.weightKg, 0));
+      return origins.slice(0, 8).map(o => {
+        const useTons = hasWeightData && o.weightKg > 0;
+        return {
+          id: o.originName,
+          label: `ต้นทาง: ${o.originName}`,
+          marker: shortPlaceTag(o.originName, 7),
+          value: useTons ? o.weightKg : o.tripCount,
+          displayValue: useTons ? `${formatTons(o.weightKg)} ตัน` : `${o.tripCount} เที่ยว`,
+          shareText: `${o.tripCount} เที่ยว${useTons ? ` · ${Math.round((o.weightKg / totalTons) * 100)}% ของน้ำหนักรวม` : ''}${o.billingSatang > 0 ? ` · เรียกเก็บ ฿${formatMoney(o.billingSatang)}` : ''}`
+        };
+      });
     }
 
     if (effectiveTeamMode === 'customers') {
@@ -784,11 +885,11 @@ export function FleetComparisonBarCard({
       return customers.slice(0, 8).map(c => ({
         id: c.customerKey,
         label: c.customerName,
-        marker: shortTagOf(c.customerName, 5),
+        marker: shortPlaceTag(c.customerName, 7),
         value: c.billingSatang > 0 ? c.billingSatang : c.tripCount,
         displayValue: c.billingSatang > 0 ? `${formatMoney(c.billingSatang)} บาท` : `${c.tripCount} เที่ยว`,
         shareText: c.billingSatang > 0
-          ? `${Math.round((c.billingSatang / totalRev) * 100)}% ของรายได้ · ${c.tripCount} เที่ยว`
+          ? `${Math.round((c.billingSatang / totalRev) * 100)}% ของรายได้ · ${c.tripCount} เที่ยว${c.weightKg > 0 ? ` · ${formatTons(c.weightKg)} ตัน` : ''}`
           : `${c.tripCount} เที่ยว`
       }));
     }
@@ -820,8 +921,23 @@ export function FleetComparisonBarCard({
           marker: shortTagOf(t.plateNumber, 7),
           value: t.billingSatang,
           displayValue: `${formatMoney(t.billingSatang)} บาท`,
-          shareText: `${Math.round((t.billingSatang / totalRev) * 100)}% ของรายได้ · กำไร ${t.marginRate}%`,
+          shareText: `${Math.round((t.billingSatang / totalRev) * 100)}% ของรายได้ · ส่วนต่าง ${t.marginRate}%`,
           color: t.billingSatang > 0 && t.marginSatang < 0 ? '#b91c1c' : undefined,
+          truckId: t.truckId
+        }));
+    }
+
+    if (effectiveTeamMode === 'truck_weight') {
+      return [...trucks]
+        .sort((a, b) => b.weightKg - a.weightKg || b.totals.tripCount - a.totals.tripCount)
+        .slice(0, 10)
+        .map(t => ({
+          id: t.truckId,
+          label: `${t.plateNumber} (${t.driverName})`,
+          marker: shortTagOf(t.plateNumber, 7),
+          value: t.weightKg,
+          displayValue: `${formatTons(t.weightKg)} ตัน`,
+          shareText: `${t.tonnageShare}% ของน้ำหนักรวม · ${t.totals.tripCount} เที่ยว (เฉลี่ย ${formatTons(t.avgWeightKgPerLoadedTrip)} ต./เที่ยว)`,
           truckId: t.truckId
         }));
     }
@@ -832,16 +948,25 @@ export function FleetComparisonBarCard({
       marker: shortTagOf(t.plateNumber, 7),
       value: t.totals.tripCount,
       displayValue: `${t.totals.tripCount} เที่ยว`,
-      shareText: `${t.tripShare}% ของกองรถ · ค่าเที่ยว ฿${formatMoney(t.totals.driverPaySatang)}`,
+      shareText: `${t.tripShare}% ของกองรถ${t.weightKg > 0 ? ` · ${formatTons(t.weightKg)} ตัน` : ''}`,
       truckId: t.truckId
     }));
-  }, [trucks, routes, customers, singleTruck, effectiveTeamMode, soloMode]);
+  }, [trucks, routes, customers, origins, singleTruck, effectiveTeamMode, effectiveSoloMode, hasWeightData]);
 
-  const isMoneyAxis = singleTruck
-    ? soloMode === 'finance'
+  const axisKind: 'money' | 'tons' | 'trips' = singleTruck
+    ? effectiveSoloMode === 'finance' || (effectiveSoloMode === 'customers' && customers.some(c => c.billingSatang > 0))
+      ? 'money'
+      : hasWeightData
+        ? 'tons'
+        : 'trips'
     : effectiveTeamMode === 'truck_pay' ||
-      effectiveTeamMode === 'truck_billing' ||
-      (effectiveTeamMode === 'customers' && customers.some(c => c.billingSatang > 0));
+        effectiveTeamMode === 'truck_billing' ||
+        (effectiveTeamMode === 'customers' && customers.some(c => c.billingSatang > 0))
+      ? 'money'
+      : effectiveTeamMode === 'truck_weight' ||
+          ((effectiveTeamMode === 'routes' || effectiveTeamMode === 'origins') && hasWeightData)
+        ? 'tons'
+        : 'trips';
 
   const maxVal = Math.max(1, ...items.map(i => i.value));
   const leaderId = useMemo(() => {
@@ -859,11 +984,12 @@ export function FleetComparisonBarCard({
   }, [items, hoveredId, leaderId]);
 
   const avgVal = items.length ? items.reduce((s, i) => s + i.value, 0) / items.length : 0;
+  const sumVal = items.reduce((s, i) => s + i.value, 0);
 
   const width = 540;
   const height = 248;
   const padLeft = 56;
-  const padRight = 16;
+  const padRight = 18;
   const padTop = 36;
   const padBottom = 22;
   const plotW = width - padLeft - padRight;
@@ -873,20 +999,26 @@ export function FleetComparisonBarCard({
   const slotW = plotW / Math.max(1, items.length);
   const barW = Math.min(34, Math.max(16, slotW * 0.46));
 
-  const formatAxis = (v: number) =>
-    isMoneyAxis ? formatCompactBaht(v) : new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 }).format(v);
+  const formatAxis = (v: number) => {
+    if (axisKind === 'money') return formatCompactBaht(v);
+    if (axisKind === 'tons') return `${new Intl.NumberFormat('th-TH', { maximumFractionDigits: 1 }).format(v / 1000)} ต.`;
+    return new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 }).format(v);
+  };
 
-  const subtitle = isMoneyAxis
-    ? `เฉลี่ย ${formatMoney(Math.round(avgVal))} บาท`
-    : `รวม ${new Intl.NumberFormat('th-TH').format(items.reduce((s, i) => s + i.value, 0))} เที่ยว`;
+  const subtitle =
+    axisKind === 'money'
+      ? `เฉลี่ย ${formatMoney(Math.round(avgVal))} บาท`
+      : axisKind === 'tons'
+        ? `รวม ${formatTons(sumVal)} ตัน`
+        : `รวม ${new Intl.NumberFormat('th-TH').format(sumVal)} เที่ยว`;
 
   return (
-    <section className={`${styles.card} ${styles.chartCard}`} aria-label="กราฟแท่งเปรียบเทียบกองรถ">
+    <section className={`${styles.card} ${styles.chartCard}`} aria-label="กราฟแท่งเปรียบเทียบการบรรทุก">
       <div className={styles.cardHead}>
         <div className={styles.cardHeadText}>
           <div className={styles.cardTitleRow}>
             <Truck size={18} className={styles.cardTitleIcon} aria-hidden="true" />
-            <h3>{singleTruck ? 'โครงสร้างการเงินและเส้นทาง' : 'เปรียบเทียบรถและเส้นทาง'}</h3>
+            <h3>{singleTruck ? 'โครงสร้างการเงินและงานบรรทุก' : 'เปรียบเทียบการบรรทุกและรายได้'}</h3>
           </div>
           <p className={styles.cardSub}>{subtitle}</p>
         </div>
@@ -895,33 +1027,45 @@ export function FleetComparisonBarCard({
           <div className={styles.pillSwitch} role="group" aria-label="มุมมองรายคัน">
             <button
               type="button"
-              className={`${styles.pillSwitchBtn} ${soloMode === 'finance' ? styles.pillSwitchBtnActive : ''}`}
-              aria-pressed={soloMode === 'finance'}
+              className={`${styles.pillSwitchBtn} ${effectiveSoloMode === 'finance' ? styles.pillSwitchBtnActive : ''}`}
+              aria-pressed={effectiveSoloMode === 'finance'}
               onClick={() => { setSoloMode('finance'); setHoveredId(null); }}
             >
               การเงิน
             </button>
             <button
               type="button"
-              className={`${styles.pillSwitchBtn} ${soloMode === 'routes' ? styles.pillSwitchBtnActive : ''}`}
-              aria-pressed={soloMode === 'routes'}
+              className={`${styles.pillSwitchBtn} ${effectiveSoloMode === 'routes' ? styles.pillSwitchBtnActive : ''}`}
+              aria-pressed={effectiveSoloMode === 'routes'}
               onClick={() => { setSoloMode('routes'); setHoveredId(null); }}
             >
               เส้นทาง
             </button>
+            {customers.length > 0 && (
+              <button
+                type="button"
+                className={`${styles.pillSwitchBtn} ${effectiveSoloMode === 'customers' ? styles.pillSwitchBtnActive : ''}`}
+                aria-pressed={effectiveSoloMode === 'customers'}
+                onClick={() => { setSoloMode('customers'); setHoveredId(null); }}
+              >
+                ลูกค้า
+              </button>
+            )}
           </div>
         ) : (
           <select
             className={styles.compactSelect}
-            aria-label="เลือกมุมมองเปรียบเทียบกองรถ"
+            aria-label="เลือกมุมมองเปรียบเทียบการบรรทุก"
             value={effectiveTeamMode}
             onChange={e => { setTeamMode(e.target.value as FleetBarMode); setHoveredId(null); }}
           >
+            {hasWeightData && <option value="truck_weight">รายคัน · น้ำหนัก (ตัน)</option>}
             <option value="truck_trips">รายคัน · เที่ยววิ่ง</option>
-            <option value="truck_pay">รายคัน · ค่าเที่ยวคนขับ</option>
             {hasBillingData && <option value="truck_billing">รายคัน · ยอดเรียกเก็บ</option>}
+            <option value="truck_pay">รายคัน · ค่าเที่ยวคนขับ</option>
             {routes.length > 0 && <option value="routes">เส้นทางยอดนิยม</option>}
             {customers.length > 0 && <option value="customers">ลูกค้ารายสำคัญ</option>}
+            {origins.length > 0 && <option value="origins">แหล่งต้นทางสินค้า</option>}
           </select>
         )}
       </div>
@@ -935,7 +1079,7 @@ export function FleetComparisonBarCard({
               viewBox={`0 0 ${width} ${height}`}
               className={styles.responsiveSvg}
               role="img"
-              aria-label="กราฟแท่งเปรียบเทียบรถสิบล้อ"
+              aria-label="กราฟแท่งเปรียบเทียบการบรรทุกสินค้า"
               onMouseLeave={() => setHoveredId(null)}
             >
               {yTicks.map((tick, idx) => {
@@ -963,7 +1107,7 @@ export function FleetComparisonBarCard({
                   : isHighlighted || (hoveredId === null && isLeader)
                     ? '#0f2942'
                     : '#94a8be';
-                const pillW = Math.min(Math.max(40, item.marker.length * 6.8 + 14), Math.max(42, slotW - 6));
+                const pillW = Math.min(Math.max(42, item.marker.length * 6.8 + 14), Math.max(44, slotW - 6));
                 const pillY = Math.max(4, yTop - 27);
 
                 return (

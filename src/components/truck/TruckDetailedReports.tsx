@@ -8,12 +8,12 @@ import {
   CheckCircle2,
   ChevronRight,
   Info,
+  Package,
   Printer,
+  ReceiptText,
   RefreshCw,
   Route,
-  ShieldAlert,
-  TrendingUp,
-  Truck
+  ShieldAlert
 } from 'lucide-react';
 import { SegmentedMeter } from '@/components/reports/AnalyticsCharts';
 import styles from '@/components/reports/detailed-reports.module.css';
@@ -24,6 +24,7 @@ import {
   computeFleetInsights,
   formatTons,
   formatTruckBucketLabel,
+  satangPerTon,
   TruckSegmentFilter
 } from '@/lib/truck/fleet-insights';
 import { errMsg, getJson } from './api';
@@ -61,7 +62,7 @@ export function TruckDetailedReports({
   const [year, setYear] = useState(currentYear);
   const [truckId, setTruckId] = useState('');
   const [segmentFilter, setSegmentFilter] = useState<TruckSegmentFilter>('all');
-  const [rightTab, setRightTab] = useState<'routes' | 'customers'>('routes');
+  const [rightTab, setRightTab] = useState<'routes' | 'customers' | 'origins'>('routes');
 
   const [storedData, setData] = useState<TruckAnalyticsResult | null>(null);
   const [loadedQuery, setLoadedQuery] = useState('');
@@ -123,7 +124,7 @@ export function TruckDetailedReports({
     if (selectedTruck || segmentFilter === 'all') return insights.trucks;
     if (segmentFilter === 'high_volume') return insights.trucks.filter(t => t.isHighVolume);
     if (segmentFilter === 'low_or_idle') return insights.trucks.filter(t => t.isLowOrIdle);
-    return insights.trucks.filter(t => t.hasUnpriced);
+    return insights.trucks.filter(t => t.hasDataGap);
   }, [insights, selectedTruck, segmentFilter]);
 
   const years = useMemo(() => {
@@ -147,7 +148,11 @@ export function TruckDetailedReports({
 
   const singleTruckInsight = selectedTruck && insights ? insights.trucks[0] || null : null;
   const effectiveRightTab =
-    rightTab === 'customers' && (!insights || insights.customers.length === 0) ? 'routes' : rightTab;
+    rightTab === 'customers' && (!insights || insights.customers.length === 0)
+      ? 'routes'
+      : rightTab === 'origins' && (!insights || insights.origins.length === 0)
+        ? 'routes'
+        : rightTab;
 
   const truckSelectOptions = useMemo(() => {
     const map = new Map<string, { truckId: string; plateNumber: string; driverName?: string }>();
@@ -184,8 +189,8 @@ export function TruckDetailedReports({
             <div className={styles.titleLine}>
               <h2>
                 {selectedTruck
-                  ? `วิเคราะห์รายคัน: ทะเบียน ${selectedTruck.plateNumber}`
-                  : 'ภาพรวมวิเคราะห์รถสิบล้อ'}
+                  ? `วิเคราะห์การบรรทุกรายคัน: ${selectedTruck.plateNumber}`
+                  : 'ภาพรวมวิเคราะห์การบรรทุกสินค้า'}
               </h2>
               {insights && (
                 <span
@@ -236,7 +241,7 @@ export function TruckDetailedReports({
         </div>
       </div>
 
-      <section className={`${styles.card} ${styles.filterBar}`} aria-label="ตัวกรองรายงานรถสิบล้อ">
+      <section className={`${styles.card} ${styles.filterBar}`} aria-label="ตัวกรองรายงานการบรรทุก">
         <div className={styles.periods} role="group" aria-label="ช่วงเวลารายงาน">
           {PERIODS.map(p => (
             <button
@@ -306,7 +311,7 @@ export function TruckDetailedReports({
 
       {loading && (
         <div className="refreshStatus" role="status">
-          กำลังโหลดรายงานวิเคราะห์รถสิบล้อ
+          กำลังโหลดรายงานวิเคราะห์การบรรทุกสินค้า
         </div>
       )}
 
@@ -324,7 +329,7 @@ export function TruckDetailedReports({
       )}
 
       {loading && !data ? (
-        <div aria-busy="true" aria-label="กำลังโหลดรายงานวิเคราะห์รถสิบล้อ">
+        <div aria-busy="true" aria-label="กำลังโหลดรายงานวิเคราะห์การบรรทุก">
           <div className={styles.kpiRow}>
             {[0, 1, 2].map(i => (
               <div className="loadingCard" key={i}>
@@ -348,18 +353,18 @@ export function TruckDetailedReports({
         </div>
       ) : data && totals && insights ? (
         <>
-          {/* Row 1: 3 Executive KPI Cards with 36-Segment Tick Meters */}
-          <section className={styles.kpiRow} aria-label="ตัวชี้วัดหลักบริหารกองรถ">
+          {/* Row 1: 3 Executive Cargo & Freight KPI Cards with 36-Segment Tick Meters */}
+          <section className={styles.kpiRow} aria-label="ตัวชี้วัดหลักบริหารการบรรทุกสินค้า">
             <article className={styles.kpiCard}>
               <div className={styles.kpiHead}>
                 <span className={styles.kpiTitle}>
-                  <Truck size={16} aria-hidden="true" />
-                  <span>เที่ยววิ่งและอัตราเที่ยวมีรายได้</span>
+                  <Package size={16} aria-hidden="true" />
+                  <span>ปริมาณบรรทุกและเที่ยววิ่ง</span>
                 </span>
                 <button
                   type="button"
                   className={styles.kpiActionBtn}
-                  aria-label="ดูสรุปรายคัน"
+                  aria-label="ดูสรุปการบรรทุกรายคัน"
                   onClick={() => scrollToSection(fleetSectionRef)}
                 >
                   <ChevronRight size={16} aria-hidden="true" />
@@ -367,11 +372,14 @@ export function TruckDetailedReports({
               </div>
               <div className={styles.kpiValueLine}>
                 <strong className={styles.kpiMainVal}>
-                  {insights.summary.tripCount.toLocaleString('th-TH')} เที่ยว
+                  {insights.summary.hasWeightData
+                    ? `${formatTons(insights.summary.weightKg)} ตัน`
+                    : `${insights.summary.tripCount.toLocaleString('th-TH')} เที่ยว`}
                 </strong>
                 <span className={styles.kpiDenom}>
-                  / มีรายได้ {insights.summary.billableRate}%
-                  {insights.summary.weightKg > 0 ? ` · ${formatTons(insights.summary.weightKg)} ตัน` : ''}
+                  {insights.summary.hasWeightData
+                    ? `/ ${insights.summary.tripCount} เที่ยว (เฉลี่ย ${formatTons(insights.summary.avgWeightKgPerLoadedTrip)} ต./เที่ยว)`
+                    : `/ เที่ยวมีรายได้ ${insights.summary.billableRate}%`}
                 </span>
               </div>
               <SegmentedMeter
@@ -386,7 +394,7 @@ export function TruckDetailedReports({
                 ariaLabel={`อัตราเที่ยวมีรายได้ ${insights.summary.billableRate} เปอร์เซ็นต์`}
               />
               <p className={styles.kpiFoot}>
-                รถวิ่งงาน {insights.summary.activeTruckCount}/{insights.summary.totalFleetCount} คัน · เฉลี่ย {insights.summary.avgTripsPerActiveDay} เที่ยว/วันวิ่ง · รถเปล่า {insights.summary.emptyTripCount}
+                รถวิ่งงาน {insights.summary.activeTruckCount}/{insights.summary.totalFleetCount} คัน · มีรายได้ {insights.summary.billableRate}% · รถเปล่า {insights.summary.emptyTripCount}
               </p>
             </article>
 
@@ -394,66 +402,17 @@ export function TruckDetailedReports({
               <div className={styles.kpiHead}>
                 <span className={styles.kpiTitle}>
                   <Banknote size={16} aria-hidden="true" />
-                  <span>ค่าเที่ยวคนขับและต้นทุนเดินรถ</span>
+                  <span>
+                    {insights.summary.hasBillingData
+                      ? 'ยอดเรียกเก็บและส่วนต่างสุทธิ'
+                      : 'ค่าเที่ยวคนขับและต้นทุนต่อเที่ยว'}
+                  </span>
                 </span>
                 <button
                   type="button"
                   className={styles.kpiActionBtn}
                   aria-label="ดูตารางตัวเลขทั้งหมด"
                   onClick={() => scrollToSection(tableSectionRef)}
-                >
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-              </div>
-              <div className={styles.kpiValueLine}>
-                <strong className={styles.kpiMainVal}>
-                  ฿{formatMoney(insights.summary.driverPaySatang)}
-                </strong>
-                <span className={styles.kpiDenom}>
-                  {insights.summary.hasFuelData
-                    ? `/ ต้นทุนรวม ฿${formatMoney(insights.summary.totalCostSatang)}`
-                    : `/ เฉลี่ย ฿${formatMoney(insights.summary.avgDriverPayPerTripSatang)}/เที่ยว`}
-                </span>
-              </div>
-              <SegmentedMeter
-                percent={
-                  insights.summary.hasFuelData
-                    ? insights.summary.driverPayShare
-                    : insights.summary.tripCount > 0
-                      ? 100
-                      : 0
-                }
-                tone="primary"
-                ariaLabel={`สัดส่วนค่าเที่ยวคนขับ ${insights.summary.driverPayShare} เปอร์เซ็นต์ของต้นทุนเดินรถ`}
-              />
-              <p className={styles.kpiFoot}>
-                ค่าเที่ยวเฉลี่ย ฿{formatMoney(insights.summary.avgDriverPayPerTripSatang)}/เที่ยว
-                {insights.summary.hasFuelData
-                  ? ` · ค่าน้ำมัน ฿${formatMoney(insights.summary.fuelCostSatang)} (${insights.summary.fuelCostShare}%)`
-                  : ` · วิ่งทั้งหมด ${insights.summary.activeDays} วัน`}
-              </p>
-            </article>
-
-            <article className={styles.kpiCard}>
-              <div className={styles.kpiHead}>
-                <span className={styles.kpiTitle}>
-                  <TrendingUp size={16} aria-hidden="true" />
-                  <span>
-                    {insights.summary.hasBillingData
-                      ? 'รายได้เรียกเก็บและกำไรขั้นต้น'
-                      : 'ความพร้อมราคาและการใช้งานรถ'}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  className={styles.kpiActionBtn}
-                  aria-label="กรองรถที่มีรายการรอตั้งราคา"
-                  onClick={() => {
-                    if (!selectedTruck && insights.summary.unpricedTotalCount > 0) {
-                      setSegmentFilter('unpriced');
-                    }
-                    scrollToSection(fleetSectionRef);
-                  }}
                 >
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
@@ -477,14 +436,87 @@ export function TruckDetailedReports({
                     tone={
                       insights.summary.marginSatang < 0
                         ? 'danger'
-                        : insights.summary.marginRate >= 35
+                        : insights.summary.marginRate >= 40
                           ? 'good'
                           : 'warn'
                     }
-                    ariaLabel={`อัตรากำไรขั้นต้น ${insights.summary.marginRate} เปอร์เซ็นต์`}
+                    ariaLabel={`อัตราส่วนต่างหลังค่าขนส่ง ${insights.summary.marginRate} เปอร์เซ็นต์`}
                   />
                   <p className={styles.kpiFoot}>
-                    เฉลี่ย ฿{formatMoney(insights.summary.avgBillingPerTripSatang)}/เที่ยว · รอตั้งราคา {insights.summary.unpricedTotalCount} รายการ
+                    ค่าเที่ยว ฿{formatMoney(insights.summary.driverPaySatang)}
+                    {insights.summary.revenuePerTonSatang > 0
+                      ? ` · ฿${formatMoney(insights.summary.revenuePerTonSatang)}/ตัน · ฿${formatMoney(insights.summary.avgBillingPerTripSatang)}/เที่ยว`
+                      : ` · เฉลี่ย ฿${formatMoney(insights.summary.avgBillingPerTripSatang)}/เที่ยว`}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className={styles.kpiValueLine}>
+                    <strong className={styles.kpiMainVal}>
+                      ฿{formatMoney(insights.summary.driverPaySatang)}
+                    </strong>
+                    <span className={styles.kpiDenom}>
+                      / เฉลี่ย ฿{formatMoney(insights.summary.avgDriverPayPerTripSatang)}/เที่ยว
+                    </span>
+                  </div>
+                  <SegmentedMeter
+                    percent={insights.summary.tripCount > 0 ? 100 : 0}
+                    tone="primary"
+                    ariaLabel="สรุปค่าเที่ยวคนขับ"
+                  />
+                  <p className={styles.kpiFoot}>
+                    {insights.summary.driverPayPerTonSatang > 0
+                      ? `ค่าเที่ยวเฉลี่ย ฿${formatMoney(insights.summary.driverPayPerTonSatang)}/ตัน · `
+                      : ''}
+                    วิ่งทั้งหมด {insights.summary.activeDays} วัน ({insights.summary.avgTripsPerActiveDay} เที่ยว/วัน)
+                  </p>
+                </>
+              )}
+            </article>
+
+            <article className={styles.kpiCard}>
+              <div className={styles.kpiHead}>
+                <span className={styles.kpiTitle}>
+                  <ReceiptText size={16} aria-hidden="true" />
+                  <span>ความพร้อมวางบิลและเก็บเงิน</span>
+                </span>
+                <button
+                  type="button"
+                  className={styles.kpiActionBtn}
+                  aria-label="กรองรถที่ติดค้างข้อมูลวางบิล"
+                  onClick={() => {
+                    if (!selectedTruck && (insights.summary.unpricedTotalCount > 0 || insights.summary.missingWeightTripCount > 0)) {
+                      setSegmentFilter('unpriced');
+                    }
+                    scrollToSection(fleetSectionRef);
+                  }}
+                >
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+              {insights.summary.hasInvoiceActivity ? (
+                <>
+                  <div className={styles.kpiValueLine}>
+                    <strong className={styles.kpiMainVal}>
+                      ฿{formatMoney(insights.summary.invoicedSatang)}
+                    </strong>
+                    <span className={styles.kpiDenom}>
+                      / รอออกบิล ฿{formatMoney(insights.summary.unbilledReadySatang)}
+                    </span>
+                  </div>
+                  <SegmentedMeter
+                    percent={insights.summary.invoicedRate}
+                    tone={
+                      insights.summary.invoicedRate >= 85
+                        ? 'good'
+                        : insights.summary.unbilledReadySatang > 0
+                          ? 'warn'
+                          : 'primary'
+                    }
+                    ariaLabel={`อัตราออกใบวางบิลแล้ว ${insights.summary.invoicedRate} เปอร์เซ็นต์`}
+                  />
+                  <p className={styles.kpiFoot}>
+                    ออกบิล {insights.summary.invoicedTripCount} · พร้อมบิล {insights.summary.unbilledReadyTripCount} · ค้างราคา/น้ำหนัก {insights.summary.unpricedTotalCount + insights.summary.missingWeightTripCount}
                   </p>
                 </>
               ) : (
@@ -492,55 +524,60 @@ export function TruckDetailedReports({
                   <div className={styles.kpiValueLine}>
                     <strong
                       className={`${styles.kpiMainVal} ${
-                        insights.summary.unpricedTotalCount > 0 ? styles.kpiMainValDanger : ''
+                        insights.summary.unpricedTotalCount + insights.summary.missingWeightTripCount > 0
+                          ? styles.kpiMainValDanger
+                          : ''
                       }`}
                     >
-                      {insights.summary.pricingReadyRate}%
+                      {Math.min(insights.summary.pricingReadyRate, insights.summary.weightCompletenessRate)}%
                     </strong>
                     <span className={styles.kpiDenom}>
-                      / ใช้งานรถ {insights.summary.fleetUtilizationRate}%
+                      / ข้อมูลครบพร้อมวางบิล
                     </span>
                   </div>
                   <SegmentedMeter
-                    percent={insights.summary.pricingReadyRate}
+                    percent={Math.min(insights.summary.pricingReadyRate, insights.summary.weightCompletenessRate)}
                     tone={
-                      insights.summary.unpricedTotalCount === 0
+                      insights.summary.unpricedTotalCount + insights.summary.missingWeightTripCount === 0
                         ? 'good'
-                        : insights.summary.unpricedTotalCount >= 3
-                          ? 'danger'
-                          : 'warn'
+                        : 'warn'
                     }
-                    ariaLabel={`ความพร้อมตั้งราคา ${insights.summary.pricingReadyRate} เปอร์เซ็นต์`}
+                    ariaLabel="ความครบถ้วนข้อมูลราคาและน้ำหนักก่อนวางบิล"
                   />
                   <p className={styles.kpiFoot}>
-                    รอตั้งค่าเที่ยว {insights.summary.unpricedDriverTripCount} · รอตั้งราคาลูกค้า {insights.summary.unpricedBillingTripCount} เที่ยว
+                    รอตั้งราคา {insights.summary.unpricedTotalCount} · ยังไม่ลงน้ำหนัก {insights.summary.missingWeightTripCount} เที่ยว
                   </p>
                 </>
               )}
             </article>
           </section>
 
-          {insights.summary.unpricedTotalCount > 0 && (
+          {(insights.summary.unpricedTotalCount > 0 || insights.summary.missingWeightTripCount > 0) && (
             <div className={styles.notice} role="status">
               <span>
-                พบเที่ยววิ่งที่ยังไม่ได้ตั้งราคา {insights.summary.unpricedTotalCount} รายการ
-                (ค่าเที่ยวคนขับ {insights.summary.unpricedDriverTripCount} · ราคาลูกค้า {insights.summary.unpricedBillingTripCount}) ยอดเงินด้านบนคำนวณเฉพาะเที่ยวที่ตั้งราคาแล้ว
+                ข้อมูลที่ยังต้องเติมก่อนปิดรอบวางบิล:
+                {insights.summary.unpricedDriverTripCount > 0 ? ` รอค่าเที่ยวคนขับ ${insights.summary.unpricedDriverTripCount} เที่ยว` : ''}
+                {insights.summary.unpricedBillingTripCount > 0 ? ` · รอราคาลูกค้า ${insights.summary.unpricedBillingTripCount} เที่ยว` : ''}
+                {insights.summary.missingWeightTripCount > 0 ? ` · ยังไม่ลงน้ำหนัก ${insights.summary.missingWeightTripCount} เที่ยว` : ''}
               </span>
             </div>
           )}
 
-          {/* Row 2: Full-Width Fleet Activity Heatmap */}
+          {/* Row 2: Full-Width Fleet Cargo Activity Heatmap */}
           <FleetActivityHeatmapCard
             period={period}
             cells={insights.heatmapCells}
             weekdays={insights.weekdays}
             trucks={data.trucks}
             selectedTruckId={truckId}
+            hasWeightData={insights.summary.hasWeightData}
             peakLabel={
               insights.summary.peakBucket
-                ? `${insights.summary.peakBucket.tripCount} เที่ยว · ฿${formatMoney(
-                    insights.summary.peakBucket.billingSatang || insights.summary.peakBucket.driverPaySatang
-                  )} (${insights.summary.peakBucket.label})`
+                ? `${insights.summary.peakBucket.tripCount} เที่ยว${
+                    insights.summary.peakBucket.weightKg > 0
+                      ? ` · ${formatTons(insights.summary.peakBucket.weightKg)} ตัน`
+                      : ''
+                  } (${insights.summary.peakBucket.label})`
                 : null
             }
             lowestLabel={
@@ -562,13 +599,16 @@ export function TruckDetailedReports({
               period={period}
               hasBillingData={insights.summary.hasBillingData}
               hasFuelData={insights.summary.hasFuelData}
+              hasWeightData={insights.summary.hasWeightData}
             />
             <FleetComparisonBarCard
               trucks={insights.trucks}
               routes={insights.routes}
               customers={insights.customers}
+              origins={insights.origins}
               singleTruck={singleTruckInsight}
               hasBillingData={insights.summary.hasBillingData}
+              hasWeightData={insights.summary.hasWeightData}
               onSelectTruck={id => {
                 setTruckId(id);
                 setSegmentFilter('all');
@@ -577,24 +617,24 @@ export function TruckDetailedReports({
           </div>
 
           {/* Row 4: Quick Actions & Fleet Segmentation Bar */}
-          <section className={`${styles.card} ${styles.quickBar}`} aria-label="ตัวกรองกลุ่มรถและการดำเนินการด่วน">
+          <section className={`${styles.card} ${styles.quickBar}`} aria-label="ตัวกรองกลุ่มกองรถและการดำเนินการด่วน">
             <div className={styles.quickBarHead}>
-              <h3>กลุ่มวิเคราะห์กองรถและการดำเนินการ</h3>
+              <h3>กลุ่มวิเคราะห์การบรรทุกและการดำเนินการ</h3>
               <p className={styles.contextNote}>
                 {insights.summary.hasBillingData
-                  ? 'กำไรขั้นต้น = ยอดเรียกเก็บลูกค้า − ค่าเที่ยวคนขับ − ค่าน้ำมัน'
-                  : 'ต้นทุนเดินรถรวม = ค่าเที่ยวคนขับ + ค่าน้ำมัน'}
+                  ? 'ส่วนต่างสุทธิ = ยอดเรียกเก็บลูกค้า − ค่าเที่ยวคนขับ' + (insights.summary.hasFuelData ? ' − ค่าน้ำมัน' : '')
+                  : 'น้ำหนักสินค้าเป็นข้อมูลเชิงปริมาณและเงื่อนไขก่อนออกใบวางบิล'}
               </p>
             </div>
             <div className={styles.quickBarContent}>
               {!selectedTruck ? (
-                <div className={styles.segmentChips} role="group" aria-label="กรองรถตามสถานะการวิ่งงาน">
+                <div className={styles.segmentChips} role="group" aria-label="กรองรถตามสถานะการบรรทุก">
                   {(
                     [
                       ['all', 'รถทุกคัน'],
-                      ['high_volume', 'วิ่งงานเด่น'],
+                      ['high_volume', 'บรรทุกเด่น'],
                       ['low_or_idle', 'วิ่งน้อย / จอดว่าง'],
-                      ['unpriced', 'รอตั้งราคา']
+                      ['unpriced', 'ค้างราคา/น้ำหนัก']
                     ] as Array<[TruckSegmentFilter, string]>
                   ).map(([key, label]) => (
                     <button
@@ -626,10 +666,16 @@ export function TruckDetailedReports({
               )}
 
               <div className={styles.actions}>
+                {insights.summary.unbilledReadyTripCount > 0 && (
+                  <a href="/truck/billing" className="btn btn-primary btn-sm">
+                    <ReceiptText size={16} aria-hidden="true" />
+                    <span>ไปหน้าวางบิล ({insights.summary.unbilledReadyTripCount})</span>
+                  </a>
+                )}
                 {selectedTruck ? (
                   <button
                     type="button"
-                    className="btn btn-primary btn-sm"
+                    className="btn btn-secondary btn-sm"
                     onClick={() => {
                       setTruckId('');
                       setSegmentFilter('all');
@@ -659,13 +705,13 @@ export function TruckDetailedReports({
                   <h3>สัญญาณที่ควรนำไปบริหารจัดการต่อ</h3>
                 </div>
                 <p className={styles.cardSub}>
-                  สรุปจุดเสี่ยงรายได้รั่วไหล รถจอดว่าง สัดส่วนรถเปล่า และความเสี่ยงการกระจุกตัว
+                  จับจุดค้างน้ำหนัก ค้างราคา เงินรอวางบิล อัตรารถเปล่า และความเสี่ยงการกระจุกตัว
                 </p>
               </div>
 
               {insights.alerts.length === 0 ? (
                 <p className={styles.emptyCardNote}>
-                  ยังไม่พบจุดเสี่ยงในช่วงเวลานี้ การกระจายงานและราคาค่าขนส่งอยู่ในเกณฑ์ปกติ
+                  ยังไม่พบจุดเสี่ยงในช่วงเวลานี้ การบรรทุก น้ำหนัก ราคา และยอดวางบิลอยู่ในเกณฑ์เรียบร้อย
                 </p>
               ) : (
                 <div className={styles.alertList}>
@@ -698,11 +744,18 @@ export function TruckDetailedReports({
                         </div>
                         <span className={styles.alertTrail}>
                           <span>{alert.metricText}</span>
-                          {alert.truckId && <ChevronRight size={16} aria-hidden="true" />}
+                          {(alert.truckId || alert.href) && <ChevronRight size={16} aria-hidden="true" />}
                         </span>
                       </>
                     );
 
+                    if (alert.href) {
+                      return (
+                        <a key={alert.id} href={alert.href} className={styles.alertItem} style={{ textDecoration: 'none' }}>
+                          {inner}
+                        </a>
+                      );
+                    }
                     return alert.truckId ? (
                       <button
                         key={alert.id}
@@ -722,26 +775,26 @@ export function TruckDetailedReports({
               )}
             </section>
 
-            <section className={styles.card} aria-label="เส้นทางหลัก ลูกค้า และสรุปบัญชีเดินรถ">
+            <section className={styles.card} aria-label="วิเคราะห์เส้นทาง ลูกค้า และต้นทางสินค้า">
               <div className={styles.cardHead} style={{ marginBottom: '0.75rem' }}>
                 <div className={styles.cardHeadText}>
                   <div className={styles.cardTitleRow}>
                     <Route size={18} className={styles.cardTitleIcon} aria-hidden="true" />
-                    <h3>เส้นทางทำเงินและลูกค้าหลัก</h3>
+                    <h3>เส้นทาง ลูกค้า และต้นทางสินค้า</h3>
                   </div>
-                  <p className={styles.cardSub}>สัดส่วนปริมาณงาน รายได้ และยอดสรุปต้นทุนเดินรถ</p>
+                  <p className={styles.cardSub}>ปริมาณตัน รายได้ต่อตัน ส่วนต่าง และยอดสรุปการบรรทุก</p>
                 </div>
 
-                {insights.customers.length > 0 && (
-                  <div className={styles.pillSwitch} role="group" aria-label="สลับมุมมองเส้นทางและลูกค้า">
-                    <button
-                      type="button"
-                      className={`${styles.pillSwitchBtn} ${effectiveRightTab === 'routes' ? styles.pillSwitchBtnActive : ''}`}
-                      aria-pressed={effectiveRightTab === 'routes'}
-                      onClick={() => setRightTab('routes')}
-                    >
-                      เส้นทาง
-                    </button>
+                <div className={styles.pillSwitch} role="group" aria-label="สลับมุมมองเส้นทาง ลูกค้า และต้นทาง">
+                  <button
+                    type="button"
+                    className={`${styles.pillSwitchBtn} ${effectiveRightTab === 'routes' ? styles.pillSwitchBtnActive : ''}`}
+                    aria-pressed={effectiveRightTab === 'routes'}
+                    onClick={() => setRightTab('routes')}
+                  >
+                    เส้นทาง
+                  </button>
+                  {insights.customers.length > 0 && (
                     <button
                       type="button"
                       className={`${styles.pillSwitchBtn} ${effectiveRightTab === 'customers' ? styles.pillSwitchBtnActive : ''}`}
@@ -750,8 +803,18 @@ export function TruckDetailedReports({
                     >
                       ลูกค้า
                     </button>
-                  </div>
-                )}
+                  )}
+                  {insights.origins.length > 0 && (
+                    <button
+                      type="button"
+                      className={`${styles.pillSwitchBtn} ${effectiveRightTab === 'origins' ? styles.pillSwitchBtnActive : ''}`}
+                      aria-pressed={effectiveRightTab === 'origins'}
+                      onClick={() => setRightTab('origins')}
+                    >
+                      ต้นทาง
+                    </button>
+                  )}
+                </div>
               </div>
 
               {effectiveRightTab === 'routes' ? (
@@ -759,14 +822,23 @@ export function TruckDetailedReports({
                   <div className={styles.positionList}>
                     {insights.routes.slice(0, 4).map(route => {
                       const share =
-                        insights.summary.tripCount > 0
-                          ? Math.round((route.tripCount / insights.summary.tripCount) * 1000) / 10
+                        insights.summary.weightKg > 0 && route.weightKg > 0
+                          ? Math.round((route.weightKg / insights.summary.weightKg) * 1000) / 10
+                          : insights.summary.tripCount > 0
+                            ? Math.round((route.tripCount / insights.summary.tripCount) * 1000) / 10
+                            : 0;
+                      const perTon = satangPerTon(route.billingSatang, route.weightKg);
+                      const spreadPct =
+                        route.billingSatang > 0
+                          ? Math.round(((route.billingSatang - route.driverPaySatang) / route.billingSatang) * 1000) / 10
                           : 0;
                       return (
                         <div key={route.routeKey} className={styles.positionItem}>
                           <div className={styles.positionTop}>
                             <span className={styles.positionName}>{route.routeKey}</span>
-                            <span className={styles.positionMoney}>{route.tripCount} เที่ยว</span>
+                            <span className={styles.positionMoney}>
+                              {route.weightKg > 0 ? `${formatTons(route.weightKg)} ตัน` : `${route.tripCount} เที่ยว`}
+                            </span>
                           </div>
                           <div className={styles.posBarTrack}>
                             <div
@@ -776,14 +848,12 @@ export function TruckDetailedReports({
                           </div>
                           <div className={styles.positionMeta}>
                             <span>
-                              สัดส่วน {share}% · ค่าเที่ยว ฿{formatMoney(route.driverPaySatang)}
+                              {route.tripCount} เที่ยว ({share}%) · ค่าเที่ยว ฿{formatMoney(route.driverPaySatang)}
                             </span>
                             <span>
                               {route.billingSatang > 0
-                                ? `เรียกเก็บ ฿${formatMoney(route.billingSatang)}`
-                                : route.weightKg > 0
-                                  ? `${formatTons(route.weightKg)} ตัน`
-                                  : `เฉลี่ย ฿${formatMoney(Math.round(route.driverPaySatang / Math.max(1, route.tripCount)))}/เที่ยว`}
+                                ? `ส่วนต่าง ${spreadPct}%${perTon > 0 ? ` · ฿${formatMoney(perTon)}/ตัน` : ''}`
+                                : `เฉลี่ย ฿${formatMoney(Math.round(route.driverPaySatang / Math.max(1, route.tripCount)))}/เที่ยว`}
                             </span>
                           </div>
                         </div>
@@ -793,7 +863,7 @@ export function TruckDetailedReports({
                 ) : (
                   <p className={styles.emptyCardNote}>ยังไม่มีรายละเอียดเส้นทางในช่วงที่เลือก</p>
                 )
-              ) : (
+              ) : effectiveRightTab === 'customers' ? (
                 <div className={styles.positionList}>
                   {insights.customers.slice(0, 4).map(customer => {
                     const share =
@@ -802,6 +872,7 @@ export function TruckDetailedReports({
                         : insights.summary.tripCount > 0
                           ? Math.round((customer.tripCount / insights.summary.tripCount) * 1000) / 10
                           : 0;
+                    const perTon = satangPerTon(customer.billingSatang, customer.weightKg);
                     return (
                       <div key={customer.customerKey} className={styles.positionItem}>
                         <div className={styles.positionTop}>
@@ -819,8 +890,52 @@ export function TruckDetailedReports({
                           />
                         </div>
                         <div className={styles.positionMeta}>
-                          <span>สัดส่วน {share}% · {customer.tripCount} เที่ยว</span>
-                          <span>ค่าเที่ยว ฿{formatMoney(customer.driverPaySatang)}</span>
+                          <span>
+                            {customer.tripCount} เที่ยว{customer.weightKg > 0 ? ` · ${formatTons(customer.weightKg)} ตัน` : ''}
+                          </span>
+                          <span>
+                            {perTon > 0
+                              ? `฿${formatMoney(perTon)}/ตัน`
+                              : `ค่าเที่ยว ฿${formatMoney(customer.driverPaySatang)}`}
+                            {(customer.unbilledReadySatang || 0) > 0
+                              ? ` · รอบิล ฿${formatMoney(customer.unbilledReadySatang || 0)}`
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className={styles.positionList}>
+                  {insights.origins.slice(0, 4).map(origin => {
+                    const share =
+                      insights.summary.weightKg > 0 && origin.weightKg > 0
+                        ? Math.round((origin.weightKg / insights.summary.weightKg) * 1000) / 10
+                        : insights.summary.tripCount > 0
+                          ? Math.round((origin.tripCount / insights.summary.tripCount) * 1000) / 10
+                          : 0;
+                    return (
+                      <div key={origin.originName} className={styles.positionItem}>
+                        <div className={styles.positionTop}>
+                          <span className={styles.positionName}>{origin.originName}</span>
+                          <span className={styles.positionMoney}>
+                            {origin.weightKg > 0 ? `${formatTons(origin.weightKg)} ตัน` : `${origin.tripCount} เที่ยว`}
+                          </span>
+                        </div>
+                        <div className={styles.posBarTrack}>
+                          <div
+                            className={styles.posBarFill}
+                            style={{ width: `${Math.max(4, Math.min(100, share))}%` }}
+                          />
+                        </div>
+                        <div className={styles.positionMeta}>
+                          <span>สัดส่วน {share}% · {origin.tripCount} เที่ยว</span>
+                          <span>
+                            {origin.billingSatang > 0
+                              ? `เรียกเก็บ ฿${formatMoney(origin.billingSatang)}`
+                              : `ค่าเที่ยว ฿${formatMoney(origin.driverPaySatang)}`}
+                          </span>
                         </div>
                       </div>
                     );
@@ -828,47 +943,47 @@ export function TruckDetailedReports({
                 </div>
               )}
 
-              <div className={styles.ledgerGrid} aria-label="สรุปตัวเลขเดินรถทั้งหมด">
+              <div className={styles.ledgerGrid} aria-label="สรุปตัวเลขการบรรทุกทั้งหมด">
                 <div className={styles.ledgerCell}>
-                  <span>เที่ยววิ่งรวม</span>
-                  <strong>{insights.summary.tripCount} เที่ยว</strong>
+                  <span>น้ำหนักบรรทุกรวม</span>
+                  <strong>{formatTons(insights.summary.weightKg)} ตัน</strong>
+                </div>
+                <div className={styles.ledgerCell}>
+                  <span>เฉลี่ยต่อเที่ยวบรรทุก</span>
+                  <strong>{formatTons(insights.summary.avgWeightKgPerLoadedTrip)} ตัน</strong>
+                </div>
+                <div className={styles.ledgerCell}>
+                  <span>รายได้เฉลี่ย/ตัน</span>
+                  <strong>฿{formatMoney(insights.summary.revenuePerTonSatang)}</strong>
                 </div>
                 <div className={styles.ledgerCell}>
                   <span>ค่าเที่ยวคนขับรวม</span>
                   <strong>฿{formatMoney(insights.summary.driverPaySatang)}</strong>
                 </div>
                 <div className={styles.ledgerCell}>
-                  <span>ค่าน้ำมันรวม</span>
-                  <strong>฿{formatMoney(insights.summary.fuelCostSatang)}</strong>
-                </div>
-                <div className={styles.ledgerCell}>
-                  <span>ต้นทุนเดินรถรวม</span>
-                  <strong>฿{formatMoney(insights.summary.totalCostSatang)}</strong>
-                </div>
-                <div className={styles.ledgerCell}>
                   <span>ยอดเรียกเก็บลูกค้า</span>
                   <strong>฿{formatMoney(insights.summary.billingSatang)}</strong>
                 </div>
                 <div className={styles.ledgerCell}>
-                  <span>น้ำหนักบรรทุกรวม</span>
-                  <strong>{formatTons(insights.summary.weightKg)} ตัน</strong>
+                  <span>พร้อมออกบิลเพิ่ม</span>
+                  <strong>฿{formatMoney(insights.summary.unbilledReadySatang)}</strong>
                 </div>
               </div>
             </section>
           </div>
 
           {/* Row 6: Fleet Cards Directory */}
-          <section className={styles.card} ref={fleetSectionRef} aria-label="สรุปผลงานรายคัน">
+          <section className={styles.card} ref={fleetSectionRef} aria-label="สรุปการบรรทุกรายคัน">
             <div className={styles.cardHead}>
               <div className={styles.cardHeadText}>
                 <h3>
-                  สรุปรายคัน
+                  สรุปการบรรทุกรายคัน
                   {!selectedTruck && segmentFilter !== 'all'
                     ? ` (แสดง ${filteredTrucks.length} จาก ${insights.trucks.length} คัน)`
                     : ''}
                 </h3>
                 <p className={styles.cardSub}>
-                  กดเลือกรถเพื่อดูกราฟแนวโน้ม โครงสร้างต้นทุน และเส้นทางเฉพาะคัน
+                  กดเลือกรถเพื่อเจาะดูปริมาณตัน กราฟแนวโน้ม เส้นทาง และลูกค้าของคันนั้น
                 </p>
               </div>
               {!selectedTruck && segmentFilter !== 'all' && (
@@ -909,44 +1024,52 @@ export function TruckDetailedReports({
 
                         <div className={styles.personMetrics} style={{ marginTop: '0.75rem' }}>
                           <div className={styles.personMiniBox}>
-                            <span>จำนวนเที่ยว</span>
-                            <strong>{truck.totals.tripCount} เที่ยว</strong>
+                            <span>น้ำหนักรวม</span>
+                            <strong>
+                              {truck.weightKg > 0 ? `${formatTons(truck.weightKg)} ตัน` : `${truck.totals.tripCount} เที่ยว`}
+                            </strong>
                           </div>
                           <div className={styles.personMiniBox}>
-                            <span>สัดส่วนงานกองรถ</span>
-                            <strong>{truck.tripShare}%</strong>
+                            <span>เฉลี่ยต่อเที่ยว</span>
+                            <strong>
+                              {truck.avgWeightKgPerLoadedTrip > 0
+                                ? `${formatTons(truck.avgWeightKgPerLoadedTrip)} ตัน`
+                                : `${truck.avgTripsPerActiveDay} เที่ยว/วัน`}
+                            </strong>
                           </div>
                         </div>
 
                         <dl style={{ marginTop: '0.65rem' }}>
                           <div>
-                            <dt>วันที่ออกวิ่ง / เฉลี่ยต่อวัน</dt>
+                            <dt>จำนวนเที่ยว / วันวิ่ง</dt>
                             <dd>
-                              {truck.activeDays} วัน ({truck.avgTripsPerActiveDay} เที่ยว/วัน)
+                              {truck.totals.tripCount} เที่ยว ({truck.activeDays} วัน)
                             </dd>
                           </div>
                           <div>
                             <dt>ค่าเที่ยวคนขับรวม</dt>
                             <dd>{formatMoney(truck.totals.driverPaySatang)} บาท</dd>
                           </div>
-                          {truck.totals.fuelCostSatang > 0 && (
-                            <div>
-                              <dt>ค่าน้ำมันรวม</dt>
-                              <dd>{formatMoney(truck.totals.fuelCostSatang)} บาท</dd>
-                            </div>
-                          )}
                           {truck.billingSatang > 0 && (
                             <div>
-                              <dt>เรียกเก็บ / กำไรขั้นต้น</dt>
+                              <dt>เรียกเก็บ / ส่วนต่าง</dt>
                               <dd>
                                 {formatMoney(truck.billingSatang)} / {formatMoney(truck.marginSatang)}
                               </dd>
                             </div>
                           )}
-                          <div>
-                            <dt>ค่าเที่ยวเฉลี่ยต่อเที่ยว</dt>
-                            <dd>{formatMoney(truck.avgDriverPayPerTripSatang)} บาท</dd>
-                          </div>
+                          {truck.revenuePerTonSatang > 0 && (
+                            <div>
+                              <dt>รายได้เฉลี่ยต่อตัน</dt>
+                              <dd>{formatMoney(truck.revenuePerTonSatang)} บาท/ตัน</dd>
+                            </div>
+                          )}
+                          {truck.unbilledReadySatang > 0 && (
+                            <div>
+                              <dt>ยอดพร้อมวางบิล</dt>
+                              <dd>{formatMoney(truck.unbilledReadySatang)} บาท</dd>
+                            </div>
+                          )}
                         </dl>
                       </div>
 
@@ -970,32 +1093,38 @@ export function TruckDetailedReports({
           <section className={styles.card} ref={tableSectionRef} aria-label={`ตารางรายละเอียด${PERIOD_LABELS[period]}`}>
             <div className={styles.cardHead}>
               <div className={styles.cardHeadText}>
-                <h3>รายละเอียด {PERIOD_LABELS[period]}</h3>
-                <p className={styles.cardSub}>ตัวเลขตรวจสอบย้อนหลังครบทุกช่วงเวลาและรายการต้นทุน</p>
+                <h3>รายละเอียดการบรรทุก {PERIOD_LABELS[period]}</h3>
+                <p className={styles.cardSub}>ตัวเลขตรวจสอบย้อนหลังครบทั้งปริมาณตัน เที่ยววิ่ง ค่าเที่ยว และยอดเรียกเก็บ</p>
               </div>
             </div>
 
             {rows.length === 0 ? (
               <p className={styles.emptyCardNote}>ไม่มีข้อมูลในช่วงที่เลือก</p>
             ) : (
-              <div className={styles.tableScroll} tabIndex={0} role="region" aria-label="ตารางข้อมูลรถสิบล้อ">
+              <div className={styles.tableScroll} tabIndex={0} role="region" aria-label="ตารางข้อมูลการบรรทุกสินค้า">
                 <table className={styles.dataTable}>
                   <thead>
                     <tr>
                       <th scope="col">ช่วงเวลา</th>
                       <th scope="col">เที่ยววิ่ง</th>
                       <th scope="col">มีรายได้ / เปล่า</th>
-                      {insights.summary.weightKg > 0 && <th scope="col">น้ำหนัก (ตัน)</th>}
+                      {insights.summary.hasWeightData && <th scope="col">น้ำหนัก (ตัน)</th>}
+                      {insights.summary.hasWeightData && <th scope="col">เฉลี่ย ต./เที่ยว</th>}
                       <th scope="col">ค่าเที่ยว (บาท)</th>
                       {insights.summary.hasFuelData && <th scope="col">ค่าน้ำมัน (บาท)</th>}
                       {insights.summary.hasBillingData && <th scope="col">เรียกเก็บ (บาท)</th>}
-                      {insights.summary.hasBillingData && <th scope="col">กำไรขั้นต้น (บาท)</th>}
+                      {insights.summary.hasBillingData && <th scope="col">ส่วนต่าง (บาท)</th>}
+                      {insights.summary.hasBillingData && insights.summary.hasWeightData && <th scope="col">บาท/ตัน</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {rows.map(row => {
                       const billing = row.billingSatang || 0;
                       const margin = billing - row.totalCostSatang;
+                      const weight = row.weightKg || 0;
+                      const weightedCount = row.weightedTripCount || 0;
+                      const avgTonKg = weightedCount > 0 ? Math.round(weight / weightedCount) : 0;
+                      const perTon = satangPerTon(billing, weight);
                       return (
                         <tr key={row.key}>
                           <th scope="row">{formatTruckBucketLabel(row.key, period)}</th>
@@ -1003,7 +1132,8 @@ export function TruckDetailedReports({
                           <td>
                             {row.billableTripCount || 0} / {row.emptyTripCount || 0}
                           </td>
-                          {insights.summary.weightKg > 0 && <td>{formatTons(row.weightKg || 0)}</td>}
+                          {insights.summary.hasWeightData && <td>{weight > 0 ? formatTons(weight) : '—'}</td>}
+                          {insights.summary.hasWeightData && <td>{avgTonKg > 0 ? formatTons(avgTonKg) : '—'}</td>}
                           <td>
                             <strong>{formatMoney(row.driverPaySatang)}</strong>
                           </td>
@@ -1011,6 +1141,9 @@ export function TruckDetailedReports({
                           {insights.summary.hasBillingData && <td>{formatMoney(billing)}</td>}
                           {insights.summary.hasBillingData && (
                             <td>{billing > 0 ? formatMoney(margin) : '—'}</td>
+                          )}
+                          {insights.summary.hasBillingData && insights.summary.hasWeightData && (
+                            <td>{perTon > 0 ? formatMoney(perTon) : '—'}</td>
                           )}
                         </tr>
                       );

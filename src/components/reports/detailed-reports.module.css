@@ -600,7 +600,7 @@
 
 .weekdayRow {
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) 3.4rem;
+  grid-template-columns: 2rem minmax(0, 1fr) minmax(4.5rem, auto);
   align-items: center;
   gap: 0.6rem;
   font-size: 0.9rem;
@@ -640,6 +640,7 @@
   text-align: right;
   font-weight: 700;
   color: var(--team-text);
+  white-space: nowrap;
 }
 
 /* Month/Year Strip */

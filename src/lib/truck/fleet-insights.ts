@@ -6,6 +6,7 @@ import {
   TruckAnalyticsTotals,
   TruckAnalyticsTruck,
   TruckCustomerSummary,
+  TruckOriginSummary,
   TruckReportPeriod,
   TruckRouteSummary
 } from './types';
@@ -28,13 +29,22 @@ export interface TruckInsight {
   billingSatang: number;
   marginSatang: number;
   marginRate: number;
+  revenuePerTonSatang: number;
+  driverPayPerTonSatang: number;
   billableRate: number;
   tripShare: number;
+  tonnageShare: number;
   unpricedTotalCount: number;
+  missingWeightTripCount: number;
+  invoicedSatang: number;
+  unbilledReadySatang: number;
+  unbilledReadyTripCount: number;
   weightKg: number;
+  avgWeightKgPerLoadedTrip: number;
   isHighVolume: boolean;
   isLowOrIdle: boolean;
   hasUnpriced: boolean;
+  hasDataGap: boolean;
   primaryBadge: {
     label: string;
     tone: 'good' | 'warn' | 'danger' | 'neutral';
@@ -47,6 +57,7 @@ export interface FleetWeekdayPattern {
   fullLabel: string;
   activeDayCount: number;
   tripCount: number;
+  weightKg: number;
   driverPaySatang: number;
   billingSatang: number;
   avgTripsPerDay: number;
@@ -65,6 +76,7 @@ export interface FleetHeatmapCell {
   billingSatang: number;
   weightKg: number;
   level: 0 | 1 | 2 | 3 | 4;
+  weightLevel: 0 | 1 | 2 | 3 | 4;
 }
 
 export interface FleetAlert {
@@ -75,11 +87,14 @@ export interface FleetAlert {
   detail: string;
   metricText: string;
   truckId?: string;
+  href?: string;
 }
 
 export interface FleetSummary {
   hasBillingData: boolean;
   hasFuelData: boolean;
+  hasWeightData: boolean;
+  hasInvoiceActivity: boolean;
   tripCount: number;
   activeDays: number;
   avgTripsPerActiveDay: number;
@@ -100,17 +115,29 @@ export interface FleetSummary {
   avgDriverPayPerTripSatang: number;
   avgCostPerTripSatang: number;
   avgBillingPerTripSatang: number;
+  revenuePerTonSatang: number;
+  driverPayPerTonSatang: number;
+  marginPerTonSatang: number;
   unpricedDriverTripCount: number;
   unpricedBillingTripCount: number;
   unpricedTotalCount: number;
+  missingWeightTripCount: number;
+  weightedTripCount: number;
+  weightCompletenessRate: number;
+  invoicedTripCount: number;
+  invoicedSatang: number;
+  unbilledReadyTripCount: number;
+  unbilledReadySatang: number;
+  invoicedRate: number;
   pricingReadyRate: number;
   weightKg: number;
   avgWeightKgPerTrip: number;
+  avgWeightKgPerLoadedTrip: number;
   healthStatus: FleetHealthStatus;
   healthLabel: string;
   healthNote: string;
-  peakBucket: { key: string; label: string; tripCount: number; driverPaySatang: number; billingSatang: number } | null;
-  lowestActiveBucket: { key: string; label: string; tripCount: number } | null;
+  peakBucket: { key: string; label: string; tripCount: number; weightKg: number; driverPaySatang: number; billingSatang: number } | null;
+  lowestActiveBucket: { key: string; label: string; tripCount: number; weightKg: number } | null;
 }
 
 export interface FleetInsights {
@@ -118,6 +145,7 @@ export interface FleetInsights {
   trucks: TruckInsight[];
   routes: TruckRouteSummary[];
   customers: TruckCustomerSummary[];
+  origins: TruckOriginSummary[];
   weekdays: FleetWeekdayPattern[];
   heatmapCells: FleetHeatmapCell[];
   alerts: FleetAlert[];
@@ -157,6 +185,11 @@ export function formatTons(weightKg: number): string {
   return new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(weightKg / 1000);
 }
 
+export function satangPerTon(satang: number, weightKg: number): number {
+  if (!Number.isFinite(weightKg) || weightKg <= 0) return 0;
+  return Math.round((satang * 1000) / weightKg);
+}
+
 function isoWeekday(dateKey: string): number {
   const date = new Date(`${dateKey}T12:00:00+07:00`);
   return date.getUTCDay();
@@ -166,9 +199,9 @@ function monBasedRow(jsDay: number): number {
   return jsDay === 0 ? 6 : jsDay - 1;
 }
 
-function levelFromTrips(tripCount: number, maxTrips: number): 0 | 1 | 2 | 3 | 4 {
-  if (tripCount <= 0 || maxTrips <= 0) return 0;
-  const ratio = tripCount / maxTrips;
+function levelFromRatio(value: number, max: number): 0 | 1 | 2 | 3 | 4 {
+  if (value <= 0 || max <= 0) return 0;
+  const ratio = value / max;
   if (ratio >= 0.8) return 4;
   if (ratio >= 0.55) return 3;
   if (ratio >= 0.3) return 2;
@@ -178,6 +211,7 @@ function levelFromTrips(tripCount: number, maxTrips: number): 0 | 1 | 2 | 3 | 4 
 function buildTruckInsight(
   truck: TruckAnalyticsTruck,
   fleetTotalTrips: number,
+  fleetTotalWeightKg: number,
   avgTripsPerTruck: number
 ): TruckInsight {
   const t = truck.totals;
@@ -187,17 +221,28 @@ function buildTruckInsight(
   const emptyTrips = t.emptyTripCount || 0;
   const classifiedTrips = billableTrips + emptyTrips;
   const unpricedTotalCount = (t.unpricedDriverTripCount || 0) + (t.unpricedBillingTripCount || 0);
+  const missingWeightTripCount = t.missingWeightTripCount || 0;
+  const invoicedSatang = t.invoicedSatang || 0;
+  const unbilledReadySatang = t.unbilledReadySatang || 0;
+  const unbilledReadyTripCount = t.unbilledReadyTripCount || 0;
+  const weightKg = t.weightKg || 0;
+  const weightedTrips = t.weightedTripCount || 0;
+  const avgWeightKgPerLoadedTrip = weightedTrips > 0 ? Math.round(weightKg / weightedTrips) : 0;
+
   const marginSatang = billingSatang - t.totalCostSatang;
   const marginRate = billingSatang > 0 ? round1((marginSatang / billingSatang) * 100) : 0;
+  const revenuePerTonSatang = satangPerTon(billingSatang, weightKg);
+  const driverPayPerTonSatang = satangPerTon(t.driverPaySatang, weightKg);
   const billableRate = classifiedTrips > 0 ? round1((billableTrips / classifiedTrips) * 100) : 100;
   const tripShare = fleetTotalTrips > 0 ? round1((t.tripCount / fleetTotalTrips) * 100) : 0;
+  const tonnageShare = fleetTotalWeightKg > 0 ? round1((weightKg / fleetTotalWeightKg) * 100) : 0;
   const avgTripsPerActiveDay = activeDays > 0 ? round1(t.tripCount / activeDays) : 0;
   const avgDriverPayPerTripSatang = t.tripCount > 0 ? Math.round(t.driverPaySatang / t.tripCount) : 0;
   const avgFuelPerTripSatang = t.tripCount > 0 ? Math.round(t.fuelCostSatang / t.tripCount) : 0;
   const avgBillingPerTripSatang = billableTrips > 0 ? Math.round(billingSatang / billableTrips) : 0;
-  const weightKg = t.weightKg || 0;
 
   const hasUnpriced = unpricedTotalCount > 0;
+  const hasDataGap = hasUnpriced || missingWeightTripCount > 0;
   const isLowOrIdle = t.tripCount === 0 || (avgTripsPerTruck >= 4 && t.tripCount < avgTripsPerTruck * 0.5);
   const isHighVolume = t.tripCount > 0 && (avgTripsPerTruck === 0 || t.tripCount >= avgTripsPerTruck * 1.15);
 
@@ -206,10 +251,12 @@ function buildTruckInsight(
     primaryBadge = { label: 'ต้นทุนเกินรายได้', tone: 'danger' };
   } else if (hasUnpriced) {
     primaryBadge = { label: `รอตั้งราคา ${unpricedTotalCount}`, tone: 'warn' };
+  } else if (missingWeightTripCount > 0) {
+    primaryBadge = { label: `ค้างน้ำหนัก ${missingWeightTripCount}`, tone: 'warn' };
   } else if (t.tripCount === 0) {
     primaryBadge = { label: 'ยังไม่มีเที่ยววิ่ง', tone: 'neutral' };
   } else if (isHighVolume) {
-    primaryBadge = { label: 'วิ่งงานเด่น', tone: 'good' };
+    primaryBadge = { label: 'บรรทุกเด่น', tone: 'good' };
   } else {
     primaryBadge = { label: 'ปกติ', tone: 'neutral' };
   }
@@ -228,13 +275,22 @@ function buildTruckInsight(
     billingSatang,
     marginSatang,
     marginRate,
+    revenuePerTonSatang,
+    driverPayPerTonSatang,
     billableRate,
     tripShare,
+    tonnageShare,
     unpricedTotalCount,
+    missingWeightTripCount,
+    invoicedSatang,
+    unbilledReadySatang,
+    unbilledReadyTripCount,
     weightKg,
+    avgWeightKgPerLoadedTrip,
     isHighVolume,
     isLowOrIdle,
     hasUnpriced,
+    hasDataGap,
     primaryBadge
   };
 }
@@ -252,16 +308,31 @@ export function computeFleetInsights(
   const scopeTrucks = selectedTruck ? [selectedTruck] : result.trucks;
   const scopeRoutes = (selectedTruck ? selectedTruck.routes : result.routes) || [];
   const scopeCustomers = (selectedTruck ? selectedTruck.customers : result.customers) || [];
+  const scopeOrigins = (selectedTruck ? selectedTruck.origins : result.origins) || [];
 
   const fleetTrips = result.totals.tripCount;
+  const fleetWeightKg = result.totals.weightKg || 0;
   const activeFleetForAvg = result.trucks.filter(t => t.totals.tripCount > 0);
   const avgTripsPerTruck = activeFleetForAvg.length > 0 ? fleetTrips / activeFleetForAvg.length : 0;
 
   const truckInsights = scopeTrucks
-    .map(t => buildTruckInsight(t, selectedTruck ? t.totals.tripCount : fleetTrips, avgTripsPerTruck))
-    .sort((a, b) => b.totals.tripCount - a.totals.tripCount || b.totals.driverPaySatang - a.totals.driverPaySatang || a.plateNumber.localeCompare(b.plateNumber, 'th'));
+    .map(t =>
+      buildTruckInsight(
+        t,
+        selectedTruck ? t.totals.tripCount : fleetTrips,
+        selectedTruck ? (t.totals.weightKg || 0) : fleetWeightKg,
+        avgTripsPerTruck
+      )
+    )
+    .sort(
+      (a, b) =>
+        b.weightKg - a.weightKg ||
+        b.totals.tripCount - a.totals.tripCount ||
+        b.totals.driverPaySatang - a.totals.driverPaySatang ||
+        a.plateNumber.localeCompare(b.plateNumber, 'th')
+    );
 
-  // Build heatmap cells (in 'day' mode, fill the full calendar month up to today so Mon-Sun grid is intact)
+  // Build heatmap cells
   const bucketByKey = new Map<string, TruckAnalyticsBucket>(scopeBuckets.map(b => [b.key, b]));
   let calendarKeys: string[];
   if (result.period === 'day' && result.months.length === 1 && /^\d{4}-\d{2}$/.test(result.months[0])) {
@@ -277,13 +348,17 @@ export function computeFleetInsights(
   }
 
   const maxTripsInCell = Math.max(1, ...calendarKeys.map(k => bucketByKey.get(k)?.tripCount || 0));
+  const maxWeightInCell = Math.max(1, ...calendarKeys.map(k => bucketByKey.get(k)?.weightKg || 0));
   const firstOffset = result.period === 'day' && calendarKeys.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(calendarKeys[0])
     ? monBasedRow(isoWeekday(calendarKeys[0]))
     : 0;
 
-  const weekdayAcc = new Map<number, { activeDayCount: number; tripCount: number; driverPaySatang: number; billingSatang: number }>();
+  const weekdayAcc = new Map<
+    number,
+    { activeDayCount: number; tripCount: number; weightKg: number; driverPaySatang: number; billingSatang: number }
+  >();
   for (const m of WEEKDAY_META) {
-    weekdayAcc.set(m.weekday, { activeDayCount: 0, tripCount: 0, driverPaySatang: 0, billingSatang: 0 });
+    weekdayAcc.set(m.weekday, { activeDayCount: 0, tripCount: 0, weightKg: 0, driverPaySatang: 0, billingSatang: 0 });
   }
 
   let peakBucket: FleetSummary['peakBucket'] = null;
@@ -310,6 +385,7 @@ export function computeFleetInsights(
         const acc = weekdayAcc.get(wd)!;
         acc.activeDayCount += 1;
         acc.tripCount += tripCount;
+        acc.weightKg += weightKg;
         acc.driverPaySatang += driverPaySatang;
         acc.billingSatang += billingSatang;
       }
@@ -319,12 +395,13 @@ export function computeFleetInsights(
       if (
         !peakBucket ||
         tripCount > peakBucket.tripCount ||
-        (tripCount === peakBucket.tripCount && (billingSatang || driverPaySatang) > (peakBucket.billingSatang || peakBucket.driverPaySatang))
+        (tripCount === peakBucket.tripCount && weightKg > peakBucket.weightKg) ||
+        (tripCount === peakBucket.tripCount && weightKg === peakBucket.weightKg && (billingSatang || driverPaySatang) > (peakBucket.billingSatang || peakBucket.driverPaySatang))
       ) {
-        peakBucket = { key, label, tripCount, driverPaySatang, billingSatang };
+        peakBucket = { key, label, tripCount, weightKg, driverPaySatang, billingSatang };
       }
       if (!lowestActiveBucket || tripCount < lowestActiveBucket.tripCount) {
-        lowestActiveBucket = { key, label, tripCount };
+        lowestActiveBucket = { key, label, tripCount, weightKg };
       }
     }
 
@@ -340,7 +417,8 @@ export function computeFleetInsights(
       totalCostSatang,
       billingSatang,
       weightKg,
-      level: levelFromTrips(tripCount, maxTripsInCell)
+      level: levelFromRatio(tripCount, maxTripsInCell),
+      weightLevel: levelFromRatio(weightKg, maxWeightInCell)
     });
   });
 
@@ -352,6 +430,7 @@ export function computeFleetInsights(
       fullLabel: meta.fullLabel,
       activeDayCount: acc.activeDayCount,
       tripCount: acc.tripCount,
+      weightKg: acc.weightKg,
       driverPaySatang: acc.driverPaySatang,
       billingSatang: acc.billingSatang,
       avgTripsPerDay: acc.activeDayCount > 0 ? round1(acc.tripCount / acc.activeDayCount) : 0
@@ -378,6 +457,17 @@ export function computeFleetInsights(
   const hasBillingData = billingSatang > 0;
   const hasFuelData = fuelCostSatang > 0;
 
+  const weightKg = scopeTotals.weightKg || 0;
+  const hasWeightData = weightKg > 0;
+  const weightedTripCount = scopeTotals.weightedTripCount || 0;
+  const missingWeightTripCount = scopeTotals.missingWeightTripCount || 0;
+  const weightCompletenessRate = billableTripCount > 0
+    ? round1(Math.max(0, ((billableTripCount - missingWeightTripCount) / billableTripCount) * 100))
+    : 100;
+
+  const avgWeightKgPerTrip = tripCount > 0 ? Math.round(weightKg / tripCount) : 0;
+  const avgWeightKgPerLoadedTrip = weightedTripCount > 0 ? Math.round(weightKg / weightedTripCount) : avgWeightKgPerTrip;
+
   const marginSatang = billingSatang - totalCostSatang;
   const marginRate = hasBillingData ? round1((marginSatang / billingSatang) * 100) : 0;
   const driverPayShare = totalCostSatang > 0 ? round1((driverPaySatang / totalCostSatang) * 100) : 0;
@@ -385,7 +475,13 @@ export function computeFleetInsights(
 
   const avgDriverPayPerTripSatang = tripCount > 0 ? Math.round(driverPaySatang / tripCount) : 0;
   const avgCostPerTripSatang = tripCount > 0 ? Math.round(totalCostSatang / tripCount) : 0;
-  const avgBillingPerTripSatang = billableTripCount > 0 ? Math.round(billingSatang / billableTripCount) : (tripCount > 0 && hasBillingData ? Math.round(billingSatang / tripCount) : 0);
+  const avgBillingPerTripSatang = billableTripCount > 0
+    ? Math.round(billingSatang / billableTripCount)
+    : (tripCount > 0 && hasBillingData ? Math.round(billingSatang / tripCount) : 0);
+
+  const revenuePerTonSatang = satangPerTon(billingSatang, weightKg);
+  const driverPayPerTonSatang = satangPerTon(driverPaySatang, weightKg);
+  const marginPerTonSatang = satangPerTon(marginSatang, weightKg);
 
   const unpricedDriverTripCount = scopeTotals.unpricedDriverTripCount || 0;
   const unpricedBillingTripCount = scopeTotals.unpricedBillingTripCount || 0;
@@ -394,53 +490,83 @@ export function computeFleetInsights(
     ? round1(Math.max(0, ((tripCount - Math.min(tripCount, Math.max(unpricedDriverTripCount, unpricedBillingTripCount))) / tripCount) * 100))
     : 100;
 
-  const weightKg = scopeTotals.weightKg || 0;
-  const avgWeightKgPerTrip = tripCount > 0 ? Math.round(weightKg / tripCount) : 0;
+  const invoicedTripCount = scopeTotals.invoicedTripCount || 0;
+  const invoicedSatang = scopeTotals.invoicedSatang || 0;
+  const unbilledReadyTripCount = scopeTotals.unbilledReadyTripCount || 0;
+  const unbilledReadySatang = scopeTotals.unbilledReadySatang || 0;
+  const hasInvoiceActivity = invoicedTripCount > 0 || unbilledReadyTripCount > 0;
+  const invoicedRate = billingSatang > 0
+    ? round1((invoicedSatang / billingSatang) * 100)
+    : billableTripCount > 0
+      ? round1((invoicedTripCount / billableTripCount) * 100)
+      : 0;
 
-  // Health verdict computed strictly from real data
+  // Health verdict computed strictly from real cargo & billing metrics
   let healthStatus: FleetHealthStatus = 'healthy';
-  let healthLabel = 'การเดินรถคล่องตัว';
-  let healthNote = 'อัตราการใช้งานรถและต้นทุนต่อเที่ยวอยู่ในเกณฑ์ปกติ';
+  let healthLabel = 'การบรรทุกและเดินรถคล่องตัว';
+  let healthNote = 'อัตราเที่ยวมีรายได้ ความครบถ้วนของน้ำหนัก และต้นทุนอยู่ในเกณฑ์ดี';
 
   if (tripCount === 0) {
     healthStatus = 'healthy';
-    healthLabel = 'ยังไม่มีเที่ยววิ่งในช่วงนี้';
-    healthNote = 'เลือกช่วงเวลาอื่นเพื่อตรวจสอบประวัติการวิ่งงานและต้นทุน';
-  } else if ((hasBillingData && marginSatang < 0) || unpricedBillingTripCount >= 3 || unpricedDriverTripCount >= 3) {
+    healthLabel = 'ยังไม่มีเที่ยวบรรทุกในช่วงนี้';
+    healthNote = 'เลือกช่วงเวลาอื่นเพื่อตรวจสอบปริมาณบรรทุก เส้นทาง และความพร้อมวางบิล';
+  } else if (
+    (hasBillingData && marginSatang < 0) ||
+    unpricedBillingTripCount >= 3 ||
+    unpricedDriverTripCount >= 3 ||
+    missingWeightTripCount >= 3
+  ) {
     healthStatus = 'risk';
-    healthLabel = 'มีจุดเสี่ยงที่ต้องตรวจสอบ';
+    healthLabel = 'มีจุดเสี่ยงที่ต้องแก้ไข';
     healthNote = hasBillingData && marginSatang < 0
-      ? 'ต้นทุนเดินรถสูงกว่ายอดเรียกเก็บลูกค้า ควรทบทวนราคาค่าขนส่งและเส้นทางทันที'
-      : `พบเที่ยววิ่งรอตั้งราคา ${unpricedTotalCount} รายการ เสี่ยงยอดวางบิลและค่าแรงตกหล่น`;
+      ? 'ต้นทุนเดินรถสูงกว่ายอดเรียกเก็บลูกค้า ควรทบทวนอัตราค่าขนส่งและเส้นทางทันที'
+      : missingWeightTripCount >= 3
+        ? `มีเที่ยวบรรทุกที่ยังไม่ได้ลงน้ำหนัก ${missingWeightTripCount} เที่ยว ทำให้ไม่สามารถออกใบวางบิลได้`
+        : `พบเที่ยววิ่งรอตั้งราคา ${unpricedTotalCount} รายการ เสี่ยงรายได้วางบิลและค่าแรงตกหล่น`;
   } else if (
     unpricedTotalCount > 0 ||
+    missingWeightTripCount > 0 ||
+    unbilledReadySatang > 0 ||
     (classifiedTrips >= 4 && billableRate < 80) ||
     (!selectedTruck && totalFleetCount >= 2 && fleetUtilizationRate < 70)
   ) {
     healthStatus = 'watch';
-    healthLabel = 'ควรติดตามประสิทธิภาพ';
-    healthNote = unpricedTotalCount > 0
-      ? `มีเที่ยววิ่งที่ยังไม่ได้ตั้งราคา ${unpricedTotalCount} รายการ ควรบันทึกให้ครบก่อนปิดรอบ`
-      : classifiedTrips >= 4 && billableRate < 80
-        ? `สัดส่วนเที่ยวรถเปล่า/ไม่เรียกเก็บอยู่ที่ ${round1(100 - billableRate)}% ควรวางแผนจับคู่ขากลับ`
-        : `มีรถใช้งานจริง ${activeTruckCount} จาก ${totalFleetCount} คัน (${fleetUtilizationRate}%)`;
+    healthLabel = 'ควรติดตามงานบรรทุกและวางบิล';
+    healthNote = unpricedTotalCount > 0 || missingWeightTripCount > 0
+      ? `มีข้อมูลค้างก่อนวางบิล (รอราคา ${unpricedTotalCount} · ค้างน้ำหนัก ${missingWeightTripCount}) ควรอัปเดตให้ครบ`
+      : unbilledReadySatang > 0
+        ? `มียอดพร้อมวางบิลค้างอยู่ ฿${formatMoney(unbilledReadySatang)} (${unbilledReadyTripCount} เที่ยว)`
+        : classifiedTrips >= 4 && billableRate < 80
+          ? `สัดส่วนรถเปล่าอยู่ที่ ${round1(100 - billableRate)}% ควรวางแผนจับคู่เที่ยวขากลับ`
+          : `มีรถใช้งานจริง ${activeTruckCount} จาก ${totalFleetCount} คัน (${fleetUtilizationRate}%)`;
   } else if (hasBillingData) {
-    healthNote = `อัตรากำไรขั้นต้น ${marginRate}% · ใช้งานรถ ${activeTruckCount}/${totalFleetCount} คัน`;
+    healthNote = `ส่วนต่างหลังค่าขนส่ง ${marginRate}%${hasWeightData ? ` · บรรทุกรวม ${formatTons(weightKg)} ตัน` : ''}`;
   }
 
-  // Actionable Fleet Alerts (CFO + Ops + Board + Plan)
+  // Actionable Cargo & Fleet Alerts (CFO + Ops + Pricing + Board + Plan)
   const alerts: FleetAlert[] = [];
+
+  if (missingWeightTripCount > 0) {
+    alerts.push({
+      id: 'missing-weight',
+      severity: missingWeightTripCount >= 3 ? 'danger' : 'warning',
+      category: 'ข้อมูลบรรทุก',
+      title: `ยังไม่ลงน้ำหนักสินค้า ${missingWeightTripCount} เที่ยว`,
+      detail: 'ระบบต้องมีข้อมูลน้ำหนักบรรทุกก่อนจึงจะออกใบวางบิลลูกค้าได้ ควรอัปเดตตั๋วน้ำหนักให้ครบ',
+      metricText: `${missingWeightTripCount} เที่ยว`
+    });
+  }
 
   if (unpricedBillingTripCount > 0 || unpricedDriverTripCount > 0) {
     const parts: string[] = [];
-    if (unpricedBillingTripCount > 0) parts.push(`รอตั้งราคาลูกค้า ${unpricedBillingTripCount} เที่ยว`);
-    if (unpricedDriverTripCount > 0) parts.push(`รอตั้งค่าเที่ยวคนขับ ${unpricedDriverTripCount} เที่ยว`);
+    if (unpricedBillingTripCount > 0) parts.push(`รอราคาลูกค้า ${unpricedBillingTripCount} เที่ยว`);
+    if (unpricedDriverTripCount > 0) parts.push(`รอค่าเที่ยวคนขับ ${unpricedDriverTripCount} เที่ยว`);
     alerts.push({
       id: 'unpriced-trips',
       severity: unpricedTotalCount >= 3 ? 'danger' : 'warning',
-      category: 'รายได้และราคา',
+      category: 'ราคาและรายได้',
       title: 'พบเที่ยววิ่งที่ยังไม่ได้ตั้งราคา',
-      detail: `${parts.join(' · ')} ควรอัปเดตตารางราคาเส้นทางก่อนออกใบวางบิลหรือปิดรอบค่าแรง`,
+      detail: `${parts.join(' · ')} ควรกำหนดราคาในตารางเส้นทางเพื่อป้องกันรายได้รั่วไหลก่อนปิดรอบ`,
       metricText: `${unpricedTotalCount} รายการ`
     });
   }
@@ -451,8 +577,20 @@ export function computeFleetInsights(
       severity: 'danger',
       category: 'กำไรและต้นทุน',
       title: 'ต้นทุนเดินรถสูงกว่ายอดเรียกเก็บลูกค้า',
-      detail: `เรียกเก็บ ฿${formatMoney(billingSatang)} แต่ต้นทุนรวม ฿${formatMoney(totalCostSatang)} ควรทบทวนค่าขนส่งหรือสัดส่วนเที่ยวรถเปล่า`,
+      detail: `เรียกเก็บ ฿${formatMoney(billingSatang)} แต่ต้นทุนรวม ฿${formatMoney(totalCostSatang)} ควรทบทวนราคาต่อเที่ยวหรือสัดส่วนรถเปล่า`,
       metricText: `${marginRate}%`
+    });
+  }
+
+  if (unbilledReadySatang > 0 && unbilledReadyTripCount > 0) {
+    alerts.push({
+      id: 'unbilled-ready',
+      severity: 'warning',
+      category: 'กระแสเงินสด',
+      title: `มียอดพร้อมวางบิลรอออกใบแจ้งหนี้ ${unbilledReadyTripCount} เที่ยว`,
+      detail: `น้ำหนักและราคาครบพร้อมเรียกเก็บแล้ว รวม ฿${formatMoney(unbilledReadySatang)} สามารถไปออกใบวางบิลเพื่อเร่งรอบรับเงินได้ทันที`,
+      metricText: `฿${formatMoney(unbilledReadySatang)}`,
+      href: '/truck/billing'
     });
   }
 
@@ -462,10 +600,29 @@ export function computeFleetInsights(
       id: 'empty-trips',
       severity: 'warning',
       category: 'การใช้กำลังรถ',
-      title: `สัดส่วนเที่ยวรถเปล่า/ไม่เรียกเก็บสูง (${emptyPct}%)`,
-      detail: `มีเที่ยวไม่เรียกเก็บ ${emptyTripCount} จาก ${classifiedTrips} เที่ยว การจัดคิวรับงานขากลับจะช่วยลดต้นทุนต่อเที่ยวได้โดยตรง`,
+      title: `สัดส่วนเที่ยวรถเปล่าสูง (${emptyPct}%)`,
+      detail: `มีเที่ยวรถเปล่า/ไม่เรียกเก็บ ${emptyTripCount} จาก ${classifiedTrips} เที่ยว การจับคู่ขนสินค้าขากลับจะเพิ่มกำไรต่อคันได้โดยตรง`,
       metricText: `${emptyTripCount} เที่ยว`
     });
+  }
+
+  // Low-yield route alert (Pricing/CFO lens)
+  const pricedRoutes = scopeRoutes.filter(r => r.billingSatang > 0 && r.tripCount >= 2);
+  if (pricedRoutes.length >= 2) {
+    const worstRoute = [...pricedRoutes].sort(
+      (a, b) => (a.billingSatang - a.driverPaySatang) / a.billingSatang - (b.billingSatang - b.driverPaySatang) / b.billingSatang
+    )[0];
+    const worstMargin = round1(((worstRoute.billingSatang - worstRoute.driverPaySatang) / worstRoute.billingSatang) * 100);
+    if (worstMargin < 65) {
+      alerts.push({
+        id: `low-yield-${worstRoute.routeKey}`,
+        severity: 'info',
+        category: 'อัตราราคาเส้นทาง',
+        title: `เส้นทางส่วนต่างต่ำสุด: ${worstRoute.routeKey}`,
+        detail: `ส่วนต่างหลังหักค่าเที่ยวอยู่ที่ ${worstMargin}% (${worstRoute.tripCount} เที่ยว) ควรพิจารณาทบทวนราคาค่าขนส่งหรือควบคุมต้นทุนเที่ยว`,
+        metricText: `ส่วนต่าง ${worstMargin}%`
+      });
+    }
   }
 
   if (!selectedTruck) {
@@ -475,8 +632,8 @@ export function computeFleetInsights(
       alerts.push({
         id: 'idle-trucks',
         severity: 'warning',
-        category: 'การใช้กำลังรถ',
-        title: `มีรถที่ยังไม่มีเที่ยววิ่ง ${idleTrucks.length} คัน`,
+        category: 'กำลังรถว่าง',
+        title: `มีรถที่ยังไม่มีเที่ยวบรรทุก ${idleTrucks.length} คัน`,
         detail: `ทะเบียน ${plates}${idleTrucks.length > 3 ? ` และอีก ${idleTrucks.length - 3} คัน` : ''} ตรวจสอบสถานะซ่อมบำรุงหรือการกระจายคิวงาน`,
         metricText: `${activeTruckCount}/${totalFleetCount} คัน`,
         truckId: idleTrucks.length === 1 ? idleTrucks[0].truckId : undefined
@@ -490,8 +647,8 @@ export function computeFleetInsights(
           id: `truck-conc-${leader.truckId}`,
           severity: 'info',
           category: 'ความเสี่ยงกองรถ',
-          title: `งานวิ่งกระจุกตัวที่รถ ${leader.plateNumber}`,
-          detail: `วิ่งคนเดียว ${leader.totals.tripCount} เที่ยว (${leader.tripShare}% ของทั้งหมด) ควรวางแผนบำรุงรักษาเชิงป้องกันไม่ให้กระทบคิวหลัก`,
+          title: `งานบรรทุกกระจุกตัวที่รถ ${leader.plateNumber}`,
+          detail: `รับภาระ ${leader.totals.tripCount} เที่ยว (${leader.tripShare}% ของทั้งหมด${leader.weightKg > 0 ? ` · ${formatTons(leader.weightKg)} ตัน` : ''}) ควรวางแผนซ่อมบำรุงล่วงหน้า`,
           metricText: `${leader.tripShare}% ของเที่ยว`,
           truckId: leader.truckId
         });
@@ -508,7 +665,7 @@ export function computeFleetInsights(
         severity: 'info',
         category: 'ความเสี่ยงลูกค้า',
         title: `รายได้กระจุกตัวที่ ${topCustomer.customerName}`,
-        detail: `คิดเป็น ${share}% ของยอดเรียกเก็บทั้งหมด (฿${formatMoney(topCustomer.billingSatang)}) ควรขยายฐานลูกค้าสำรองเพื่อลดความเสี่ยง`,
+        detail: `คิดเป็น ${share}% ของยอดเรียกเก็บทั้งหมด (฿${formatMoney(topCustomer.billingSatang)}) ควรกระจายฐานลูกค้าเพิ่มความมั่นคง`,
         metricText: `${share}% ของรายได้`
       });
     }
@@ -520,10 +677,10 @@ export function computeFleetInsights(
     alerts.push({
       id: 'top-route',
       severity: 'positive',
-      category: 'เส้นทางหลัก',
-      title: `เส้นทางวิ่งหนาแน่นที่สุด: ${topRoute.routeKey}`,
-      detail: `วิ่งทั้งหมด ${topRoute.tripCount} เที่ยว (${routeShare}% ของเที่ยวทั้งหมด) ค่าเที่ยวรวม ฿${formatMoney(topRoute.driverPaySatang)}`,
-      metricText: `${topRoute.tripCount} เที่ยว`
+      category: 'เส้นทางทำเงินหลัก',
+      title: `เส้นทางบรรทุกหนาแน่นที่สุด: ${topRoute.routeKey}`,
+      detail: `วิ่ง ${topRoute.tripCount} เที่ยว (${routeShare}%)${topRoute.weightKg > 0 ? ` · ปริมาณ ${formatTons(topRoute.weightKg)} ตัน` : ''} · ค่าเที่ยว ฿${formatMoney(topRoute.driverPaySatang)}`,
+      metricText: topRoute.weightKg > 0 ? `${formatTons(topRoute.weightKg)} ตัน` : `${topRoute.tripCount} เที่ยว`
     });
   }
 
@@ -534,13 +691,15 @@ export function computeFleetInsights(
     all: truckInsights.length,
     high_volume: truckInsights.filter(t => t.isHighVolume).length,
     low_or_idle: truckInsights.filter(t => t.isLowOrIdle).length,
-    unpriced: truckInsights.filter(t => t.hasUnpriced).length
+    unpriced: truckInsights.filter(t => t.hasDataGap).length
   };
 
   return {
     summary: {
       hasBillingData,
       hasFuelData,
+      hasWeightData,
+      hasInvoiceActivity,
       tripCount,
       activeDays,
       avgTripsPerActiveDay,
@@ -561,12 +720,24 @@ export function computeFleetInsights(
       avgDriverPayPerTripSatang,
       avgCostPerTripSatang,
       avgBillingPerTripSatang,
+      revenuePerTonSatang,
+      driverPayPerTonSatang,
+      marginPerTonSatang,
       unpricedDriverTripCount,
       unpricedBillingTripCount,
       unpricedTotalCount,
+      missingWeightTripCount,
+      weightedTripCount,
+      weightCompletenessRate,
+      invoicedTripCount,
+      invoicedSatang,
+      unbilledReadyTripCount,
+      unbilledReadySatang,
+      invoicedRate,
       pricingReadyRate,
       weightKg,
       avgWeightKgPerTrip,
+      avgWeightKgPerLoadedTrip,
       healthStatus,
       healthLabel,
       healthNote,
@@ -576,6 +747,7 @@ export function computeFleetInsights(
     trucks: truckInsights,
     routes: scopeRoutes,
     customers: scopeCustomers,
+    origins: scopeOrigins,
     weekdays,
     heatmapCells,
     alerts: alerts.slice(0, 6),

@@ -60,6 +60,7 @@ export interface TruckTripItem {
   status?: 'OPEN' | 'COMPLETED' | 'CANCELLED';
   customerName?: string;
   customerId?: string | null;
+  invoiceId?: string | null;
   billingSatang?: number | null;
   billingExtraSatang?: number;
   driverExtraSatang?: number;
@@ -177,6 +178,14 @@ export interface TruckAnalyticsBucket {
   emptyTripCount?: number;
   unpricedDriverTripCount?: number;
   unpricedBillingTripCount?: number;
+  missingWeightTripCount?: number;
+  weightedTripCount?: number;
+  invoicedTripCount?: number;
+  invoicedSatang?: number;
+  unbilledReadyTripCount?: number;
+  unbilledReadySatang?: number;
+  completedTripCount?: number;
+  openTripCount?: number;
   weightKg?: number;
   activeDays?: number;
 }
@@ -191,6 +200,14 @@ export interface TruckAnalyticsTotals {
   emptyTripCount?: number;
   unpricedDriverTripCount?: number;
   unpricedBillingTripCount?: number;
+  missingWeightTripCount?: number;
+  weightedTripCount?: number;
+  invoicedTripCount?: number;
+  invoicedSatang?: number;
+  unbilledReadyTripCount?: number;
+  unbilledReadySatang?: number;
+  completedTripCount?: number;
+  openTripCount?: number;
   weightKg?: number;
   activeDays?: number;
 }
@@ -203,6 +220,7 @@ export interface TruckRouteSummary {
   driverPaySatang: number;
   billingSatang: number;
   weightKg: number;
+  weightedTripCount?: number;
 }
 
 export interface TruckCustomerSummary {
@@ -212,6 +230,18 @@ export interface TruckCustomerSummary {
   driverPaySatang: number;
   billingSatang: number;
   weightKg: number;
+  weightedTripCount?: number;
+  invoicedSatang?: number;
+  unbilledReadySatang?: number;
+}
+
+export interface TruckOriginSummary {
+  originName: string;
+  tripCount: number;
+  driverPaySatang: number;
+  billingSatang: number;
+  weightKg: number;
+  weightedTripCount: number;
 }
 
 export interface TruckAnalyticsTruck {
@@ -223,6 +253,7 @@ export interface TruckAnalyticsTruck {
   buckets: TruckAnalyticsBucket[];
   routes?: TruckRouteSummary[];
   customers?: TruckCustomerSummary[];
+  origins?: TruckOriginSummary[];
 }
 
 export interface TruckAnalyticsResult {
@@ -234,4 +265,5 @@ export interface TruckAnalyticsResult {
   trucks: TruckAnalyticsTruck[];
   routes?: TruckRouteSummary[];
   customers?: TruckCustomerSummary[];
+  origins?: TruckOriginSummary[];
 }
