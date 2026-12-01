@@ -20,6 +20,7 @@ import { GET as getLineSettings, PATCH as patchLineSettings } from '../src/app/a
 import { POST as postLineNotify } from '../src/app/api/line/notify/route';
 import { POST as postLineWebhook } from '../src/app/api/line/webhook/route';
 import { GET as getCronDailySummary } from '../src/app/api/cron/daily-summary/route';
+import { GET as getRequestReceipt } from '../src/app/api/requests/[id]/route';
 
 // Helper to mock Firestore adminDb in tests
 function createMockDb(initialDocs: Map<string, any>) {
@@ -423,6 +424,13 @@ test('GET and PATCH /api/line/settings manage Line configuration with Read-Befor
     const replayJson = await replayRes.json();
     assert.equal(replayJson.ok, true);
     assert.deepEqual(replayJson.data, patchJson.data);
+
+    const receiptRes = await getRequestReceipt(
+      new NextRequest(`http://localhost/api/requests/${patchBody.requestId}`),
+      { params: Promise.resolve({ id: patchBody.requestId }) }
+    );
+    assert.equal(receiptRes.status, 200);
+    assert.deepEqual((await receiptRes.json()).data, patchJson.data);
 
     // 3. Conflict on revision mismatch
     const conflictReq = new NextRequest('http://localhost/api/line/settings', {
