@@ -402,11 +402,27 @@ test('GET and PATCH /api/line/settings manage Line configuration with Read-Befor
     assert.equal(patchJson.ok, true);
     assert.equal(patchJson.data.revision, 3);
     assert.equal(patchJson.data.defaultTargetId, 'new_group_default');
+    assert.equal(Object.hasOwn(patchJson.data, 'channelAccessToken'), false);
 
     // Confirm stored in Firestore
     const stored = mock.docs.get(lineDocPath);
     assert.equal(stored.channelAccessToken, 'new_secret_token_87654321');
     assert.equal(stored.revision, 3);
+
+    const receipt = mock.docs.get(`shops/${shopId}/requests/${patchBody.requestId}`);
+    assert.equal(Object.hasOwn(receipt.response, 'channelAccessToken'), false);
+    const audit = mock.docs.get(`shops/${shopId}/audit/doc_id`);
+    assert.equal(Object.hasOwn(audit.before, 'channelAccessToken'), false);
+    assert.equal(Object.hasOwn(audit.after, 'channelAccessToken'), false);
+
+    receipt.response.channelAccessToken = stored.channelAccessToken;
+    const replayRes = await patchLineSettings(new NextRequest('http://localhost/api/line/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(patchBody)
+    }));
+    const replayJson = await replayRes.json();
+    assert.equal(replayJson.ok, true);
+    assert.deepEqual(replayJson.data, patchJson.data);
 
     // 3. Conflict on revision mismatch
     const conflictReq = new NextRequest('http://localhost/api/line/settings', {

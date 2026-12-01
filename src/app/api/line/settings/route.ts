@@ -4,6 +4,7 @@ import { createSuccessResponse, createErrorResponse } from '@/lib/server/errors'
 import { getShopId, recordAudit } from '@/lib/server/repository';
 import { getAdminFirestore } from '@/lib/firebase/admin';
 import { computePayloadHash, checkRequestReceipt, recordRequestReceipt } from '@/lib/server/idempotency';
+import { withoutLineToken } from '@/lib/server/line-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -93,7 +94,7 @@ export async function PATCH(req: NextRequest) {
     const result = await db.runTransaction(async tx => {
       // 1. Strict Read phase (All reads must precede writes)
       const cached = await checkRequestReceipt(tx, requestRef, payloadHash);
-      if (cached) return cached;
+      if (cached) return withoutLineToken(cached as Record<string, unknown>);
 
       const lineSnap = await tx.get(lineRef);
       const current = lineSnap.exists
@@ -143,6 +144,7 @@ export async function PATCH(req: NextRequest) {
 
       // 3. Write phase
       tx.set(lineRef, updated, { merge: true });
+      const response = withoutLineToken(updated);
 
       recordAudit(
         tx,
@@ -150,8 +152,8 @@ export async function PATCH(req: NextRequest) {
         owner.uid,
         'UPDATE_LINE_SETTINGS',
         'profile:line',
-        current,
-        updated,
+        current ? withoutLineToken(current) : null,
+        response,
         requestId
       );
 
@@ -161,11 +163,11 @@ export async function PATCH(req: NextRequest) {
         method: 'PATCH',
         entityKey: 'profile:line',
         payloadHash,
-        response: updated,
+        response,
         createdAt: now
       });
 
-      return updated;
+      return response;
     });
 
     return createSuccessResponse(result, requestId);

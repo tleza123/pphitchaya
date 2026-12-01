@@ -18,6 +18,7 @@ import {
 } from '@/lib/server/repository';
 import { getAdminFirestore } from '@/lib/firebase/admin';
 import { TruckDailyRecordDoc } from '@/lib/truck/types';
+import { withoutLineToken } from '@/lib/server/line-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,7 +58,16 @@ export async function GET(req: NextRequest) {
     const extraSnaps = await Promise.all(extraNames.map(name => shopRef.collection(name).get()));
     const extraDocuments: {path:string;data:FirebaseFirestore.DocumentData}[] = [];
     for (let i=0;i<extraNames.length;i++) for (const doc of extraSnaps[i].docs) {
-      extraDocuments.push({path:`${extraNames[i]}/${doc.id}`,data:doc.data()});
+      const name = extraNames[i];
+      const data = { ...doc.data() };
+      if (data.entityKey === 'profile:line') {
+        if (name === 'requests' && data.response) data.response = withoutLineToken(data.response);
+        if (name === 'audit') {
+          if (data.before) data.before = withoutLineToken(data.before);
+          if (data.after) data.after = withoutLineToken(data.after);
+        }
+      }
+      extraDocuments.push({path:`${name}/${doc.id}`,data});
       const sub = extraNames[i] === 'truckInvoices' ? 'payments' : extraNames[i] === 'truckPayrollMonths' ? 'versions' : null;
       if (sub) { const children=await doc.ref.collection(sub).get(); for (const child of children.docs) extraDocuments.push({path:`${extraNames[i]}/${doc.id}/${sub}/${child.id}`,data:child.data()}); }
     }

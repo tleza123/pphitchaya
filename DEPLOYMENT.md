@@ -42,7 +42,7 @@
 ระบบได้รับการออกแบบให้เจ้าของร้านใช้งานคนเดียวได้อย่างสะดวกรวดเร็วที่สุด:
 * **เปิดเว็บแล้วเข้าใช้งานได้ทันที**: ไม่ต้องผ่านหน้าล็อกอิน ไม่ต้องกด Google Sign-In และไม่มีขั้นตอนยืนยันตัวตนที่ยุ่งยาก
 * **เข้าถึงได้จากทุกอุปกรณ์ของเจ้าของร้าน**: ทั้งมือถือ แท็บเล็ต หรือคอมพิวเตอร์ เพียงเปิดลิงก์ URL ของเว็บก็เริ่มเช็คชื่อ ดูรายงาน และตั้งค่าได้ทันที
-* **ตัวเลือกเสริม (Optional Authentication)**: หากในอนาคตต้องการเปิดระบบล็อกอินด้วย Google เพื่อจำกัดสิทธิ์เฉพาะบัญชีตนเอง สามารถทำได้โดยกำหนดตัวแปร `REQUIRE_AUTH=true` และระบุ `OWNER_UID` บน Vercel
+* **การจำกัดสิทธิ์เข้าถึง** ใช้ Vercel Deployment Protection เพื่อจำกัดการเข้าถึงหน้าเว็บและ API
 
 ---
 
@@ -56,16 +56,6 @@
 | `FIREBASE_PROJECT_ID` | Production, Preview, Dev | Project ID ฝั่ง Server จาก Service Account |
 | `FIREBASE_CLIENT_EMAIL` | Production, Preview, Dev | Service Account Email |
 | `FIREBASE_PRIVATE_KEY` | Production, Preview, Dev | Private Key (ขึ้นต้นด้วย `-----BEGIN PRIVATE KEY-----`) |
-
-### ตัวแปรเสริม (Optional - สำหรับเปิดระบบล็อกอินในอนาคตหากต้องการ)
-| ตัวแปร | Scope | คำอธิบาย |
-|---|---|---|
-| `REQUIRE_AUTH` | Production, Preview, Dev | ตั้งเป็น `true` หากต้องการบังคับล็อกอิน Google (ค่าเริ่มต้นคือ `false` ไม่ต้องล็อกอิน) |
-| `OWNER_UID` | Production, Preview, Dev | Firebase User UID ของเจ้าของร้าน (ใช้เมื่อเปิด `REQUIRE_AUTH=true`) |
-| `NEXT_PUBLIC_FIREBASE_API_KEY` | Production, Preview, Dev | Web API Key จาก Firebase Config (ใช้เมื่อเปิด `REQUIRE_AUTH=true`) |
-| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | Production, Preview, Dev | Auth Domain จาก Firebase Config (ใช้เมื่อเปิด `REQUIRE_AUTH=true`) |
-| `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | Production, Preview, Dev | Project ID ฝั่ง Client |
-| `NEXT_PUBLIC_FIREBASE_APP_ID` | Production, Preview, Dev | Web App ID ฝั่ง Client |
 
 > **คำเตือนความปลอดภัย**: ตัวแปร Service Account (`FIREBASE_PRIVATE_KEY`) ต้องเก็บเป็นความลับ ห้ามนำไปใส่คำนำหน้า `NEXT_PUBLIC_` โดยเด็ดขาด
 

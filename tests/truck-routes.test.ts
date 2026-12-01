@@ -654,6 +654,9 @@ test('Truck Routes: Backup exports truck data and keeps web restore disabled', a
   });
   store.docs.set(`${shop}/requests/req-1`, { requestId: 'req-1', entityKey: 'trip-1' });
   store.docs.set(`${shop}/audit/audit-1`, { action: 'CREATE_TRUCK_TRIP', entityId: 'trip-1' });
+  const lineSettings = { channelAccessToken: 'legacy-line-token', revision: 2 };
+  store.docs.set(`${shop}/requests/line`, { entityKey: 'profile:line', response: lineSettings });
+  store.docs.set(`${shop}/audit/line`, { entityKey: 'profile:line', before: lineSettings, after: lineSettings });
 
   const res = await getBackup(new NextRequest('http://localhost/api/truck/backup'));
   const body = await res.json();
@@ -668,6 +671,9 @@ test('Truck Routes: Backup exports truck data and keeps web restore disabled', a
   assert.equal(body.data.records[0].recordId, '2026-09-10_t1');
   assert.ok(body.data.extraDocuments.some((d: any) => d.path === 'requests/req-1'));
   assert.ok(body.data.extraDocuments.some((d: any) => d.path === 'audit/audit-1'));
+  const snapshots = new Map(body.data.extraDocuments.map((doc: any) => [doc.path, doc.data]));
+  assert.deepEqual(snapshots.get('requests/line'), { entityKey: 'profile:line', response: { revision: 2 } });
+  assert.deepEqual(snapshots.get('audit/line'), { entityKey: 'profile:line', before: { revision: 2 }, after: { revision: 2 } });
 
   // Restore is restricted to the maintenance-gated CLI command.
   const restoreRes = await postBackup(
